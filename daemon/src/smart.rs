@@ -556,8 +556,8 @@ mod tests {
     #[test]
     fn history_survives_reload_from_existing_history_table() {
         let conn = Connection::open_in_memory().unwrap();
-        db::init_schema(&conn);
-        db::migrate(&conn);
+        db::init_schema(&conn).unwrap();
+        db::migrate(&conn).unwrap();
         conn.execute(
             "INSERT INTO songs (id, name, path) VALUES (1, 'A', '/a.mp3'), (2, 'B', '/b.mp3')",
             [],
@@ -636,8 +636,8 @@ mod tests {
         use std::sync::Arc;
 
         let conn = Connection::open_in_memory().unwrap();
-        db::init_schema(&conn);
-        db::migrate(&conn);
+        db::init_schema(&conn).unwrap();
+        db::migrate(&conn).unwrap();
         for id in 1..=12 {
             conn.execute(
                 "INSERT INTO songs (id, name, path, duration_secs) VALUES (?1, ?2, ?3, 180)",
@@ -690,8 +690,8 @@ mod tests {
         use std::sync::Arc;
 
         let conn = Connection::open_in_memory().unwrap();
-        db::init_schema(&conn);
-        db::migrate(&conn);
+        db::init_schema(&conn).unwrap();
+        db::migrate(&conn).unwrap();
         for id in 1..=12 {
             conn.execute(
                 "INSERT INTO songs (id, name, path, duration_secs) VALUES (?1, ?2, ?3, 180)",

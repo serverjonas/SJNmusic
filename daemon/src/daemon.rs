@@ -108,7 +108,14 @@ pub fn run(mut cfg: Config) {
     // before the HTTP server can accept requests.
     metadata::initialize(&cfg.metadata);
 
-    let conn = open_db();
+    let conn = match open_db() {
+        Ok(conn) => conn,
+        Err(e) => {
+            error!("Database startup failed: {e}");
+            eprintln!("ERROR: {e}");
+            std::process::exit(1);
+        }
+    };
     let audio_handle = Arc::new(spawn_audio_thread());
 
     let default_repeat = RepeatMode::parse(&cfg.library.default_repeat).unwrap_or(RepeatMode::Off);
