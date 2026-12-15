@@ -935,8 +935,14 @@ impl DaemonState {
         source: &str,
     ) -> Result<Song, String> {
         // A plain audio-file URL is downloaded/validated directly; yt-dlp is
-        // for video pages and `ytsearch` expressions.
-        if remote::is_http_url(source) {
+        // for video pages and `ytsearch` expressions. Video pages picked by
+        // the search UI are also `http(s)://` URLs (e.g. YouTube watch
+        // links), so a URL only takes the direct path when it has a
+        // supported audio extension or the server reports an audio type.
+        if remote::is_http_url(source)
+            && (remote::audio_extension_from_url(source).is_some()
+                || remote::probe_audio_url(source).is_ok())
+        {
             return Self::init_remote_sync(state, name, source);
         }
         let path = song_path(name);

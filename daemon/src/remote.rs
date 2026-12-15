@@ -1,7 +1,9 @@
 //! Direct-audio-URL support for `/init`.
 //!
 //! A plain `http(s)://…/song.mp3` link is not a video page, so it is
-//! downloaded directly instead of through yt-dlp. Before anything is written
+//! downloaded directly instead of through yt-dlp. Video page URLs are also
+//! `http(s)://` links, so callers must use [`audio_extension_from_url`] or
+//! [`probe_audio_url`] to tell the two apart before choosing this path. Before anything is written
 //! to the library the URL is probed (Content-Type / extension) and the
 //! downloaded bytes are validated with lofty, so an HTML error page can never
 //! be registered as a song.
