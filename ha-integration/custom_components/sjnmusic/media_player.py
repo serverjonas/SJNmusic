@@ -165,7 +165,7 @@ class SJNMusicMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         except (TypeError, ValueError):
             return None
 
-    async def async_volume_set(self, volume: float) -> None:
+    async def async_set_volume_level(self, volume: float) -> None:
         await self._api.set_volume(volume)
         await self.coordinator.async_request_refresh()
 
