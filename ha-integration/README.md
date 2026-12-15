@@ -7,7 +7,7 @@ Diese Integration bindet den [SJNmusic](https://github.com/Serverjonas/SJNMusic)
 | Bereich | Entitäten / Services | Was du damit tun kannst |
 |---------|---------------------|------------------------|
 | Wiedergabe | `media_player.sjnmusic` | Play/Pause, Skip, Lautstärke, Titel/Künstler/Album-Anzeige, Fortschrittsbalken |
-| Smart-Modus | `button.sjnmusic_smart_start`, `button.sjnmusic_smart_stop`, `sensor.sjnmusic_smart_mode` | Adaptive Wiedergabe an/aus, Status anzeigen |
+| Smart-Modus | `switch.sjnmusic_smart_mode`, `sensor.sjnmusic_smart_mode` | Adaptive Wiedergabe an/aus (Switch zeigt Status), Status anzeigen |
 | Queue | `button.sjnmusic_queue_clear`, `button.sjnmusic_queue_shuffle`, `sensor.sjnmusic_queue_length` | Queue leeren, mischen, Länge anzeigen |
 | Playlists | `select.sjnmusic_playlist`, `service sjnmusic.play` | Playliste auswählen und abspielen |
 | Repeat | `select.sjnmusic_repeat_mode` | Repeat-Modus umschalten (off/one/all) |
@@ -79,10 +79,9 @@ Es werden automatisch alle Entitäten erstellt:
 - `button.sjnmusic_skip`
 - `button.sjnmusic_stop`
 - `button.sjnmusic_play_all`
-- `button.sjnmusic_smart_start`
-- `button.sjnmusic_smart_stop`
 - `button.sjnmusic_queue_clear`
 - `button.sjnmusic_queue_shuffle`
+- `switch.sjnmusic_smart_mode`
 - `select.sjnmusic_repeat_mode`
 - `select.sjnmusic_playlist`
 
@@ -107,10 +106,10 @@ cards:
         entity: button.sjnmusic_play_pause
         name: Play/Pause
       - type: button
-        entity: button.sjnmusic_skip
-        name: Skip
-      - type: button
-        entity: button.sjnmusic_smart_start
+        entity: button.sjnmusic_queue_clear
+        name: Queue leeren
+      - type: switch
+        entity: switch.sjnmusic_smart_mode
         name: Smart
       - type: button
         entity: button.sjnmusic_queue_clear

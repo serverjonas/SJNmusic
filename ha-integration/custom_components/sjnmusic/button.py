@@ -25,8 +25,6 @@ async def async_setup_entry(
             SJNMusicSkipButton(api, entry),
             SJNMusicStopButton(api, entry),
             SJNMusicPlayAllButton(api, entry),
-            SJNMusicSmartStartButton(api, entry),
-            SJNMusicSmartStopButton(api, entry),
             SJNMusicQueueClearButton(api, entry),
             SJNMusicQueueShuffleButton(api, entry),
         ]
@@ -101,28 +99,6 @@ class SJNMusicPlayAllButton(_BaseButton):
             await self._api.play_all()
         except Exception as err:
             _LOGGER.error("Play all failed: %s", err)
-
-
-class SJNMusicSmartStartButton(_BaseButton):
-    def __init__(self, api: SJNMusicAPI, entry: ConfigEntry) -> None:
-        super().__init__(api, entry, "smart_start", "Smart Start", "mdi:brain")
-
-    async def async_press(self) -> None:
-        try:
-            await self._api.smart_start()
-        except Exception as err:
-            _LOGGER.error("Smart start failed: %s", err)
-
-
-class SJNMusicSmartStopButton(_BaseButton):
-    def __init__(self, api: SJNMusicAPI, entry: ConfigEntry) -> None:
-        super().__init__(api, entry, "smart_stop", "Smart Stop", "mdi:brain-off")
-
-    async def async_press(self) -> None:
-        try:
-            await self._api.smart_stop()
-        except Exception as err:
-            _LOGGER.error("Smart stop failed: %s", err)
 
 
 class SJNMusicQueueClearButton(_BaseButton):

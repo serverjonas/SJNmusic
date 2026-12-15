@@ -4,7 +4,7 @@ DEFAULT_PORT = 8080
 CONF_HOST = "host"
 CONF_PORT = "port"
 CONF_TOKEN = "token"
-PLATFORMS = ["media_player", "sensor", "button", "select"]
+PLATFORMS = ["media_player", "sensor", "button", "select", "switch"]
 
 # Services
 SERVICE_PLAY = "play"
