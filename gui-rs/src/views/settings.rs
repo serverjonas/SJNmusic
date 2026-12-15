@@ -1,4 +1,4 @@
-//! Settings view: theme picker, daemon info and the Music Metadata
+//! Settings view: theme picker, daemon host/port, and the Music Metadata
 //! section (AcoustID key, recognition behaviour, service tests, library
 //! scans with live progress).
 
@@ -42,9 +42,44 @@ pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
             egui::RichText::new(
                 "The GUI is a remote control. It does not own audio.\n\
                  Edit ~/.sjn/music/config.toml and restart the daemon to\n\
-                 change host/port, library paths, fuzzy threshold, …",
+                 change library paths, fuzzy threshold, …",
             )
             .small(),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label("Host:");
+            ui.add(
+                egui::TextEdit::singleline(&mut app.daemon_host_input)
+                    .hint_text("127.0.0.1")
+                    .desired_width(200.0),
+            );
+            ui.label("Port:");
+            ui.add(
+                egui::TextEdit::singleline(&mut app.daemon_port_input)
+                    .hint_text("14567")
+                    .desired_width(80.0),
+            );
+        });
+        ui.horizontal(|ui| {
+            if ui.button("💾 Save connection").clicked() {
+                apply_daemon_connection(app);
+            }
+            ui.label(
+                egui::RichText::new(format!(
+                    "Current: http://{}:{}",
+                    app.daemon_host, app.daemon_port
+                ))
+                .small()
+                .weak(),
+            );
+        });
+        ui.label(
+            egui::RichText::new(
+                "Saved per-machine and takes precedence over SJNMUSIC_HOST / SJNMUSIC_PORT.",
+            )
+            .small()
+            .weak(),
         );
     });
 
@@ -455,6 +490,70 @@ fn start_scan(app: &mut SJNMusicApp, force: bool) {
         }
         Err(e) => app.push_toast(format!("Could not start scan: {e}"), ToastLevel::Error),
     }
+}
+
+// ---------------------------------------------------------------------
+// Daemon connection persistence
+// ---------------------------------------------------------------------
+
+fn apply_daemon_connection(app: &mut SJNMusicApp) {
+    let host = app.daemon_host_input.trim().to_string();
+    if host.is_empty() {
+        app.push_toast("Host must not be empty", ToastLevel::Error);
+        return;
+    }
+    let port = match app.daemon_port_input.trim().parse::<u16>() {
+        Ok(p) if p > 0 => p,
+        _ => {
+            app.push_toast("Port must be a number between 1 and 65535", ToastLevel::Error);
+            return;
+        }
+    };
+    let clean_host = host
+        .strip_prefix("http://")
+        .or_else(|| host.strip_prefix("https://"))
+        .unwrap_or(&host)
+        .trim_end_matches('/')
+        .to_string();
+    app.daemon.set_endpoint(&clean_host, port);
+    persist_connection(&clean_host, port);
+    app.daemon_host = clean_host.clone();
+    app.daemon_port = port;
+    app.daemon_host_input = clean_host;
+    app.daemon_port_input = port.to_string();
+    app.push_toast(
+        format!("Daemon connection set to {}:{}", app.daemon_host, app.daemon_port),
+        ToastLevel::Success,
+    );
+}
+
+fn connection_path() -> Option<std::path::PathBuf> {
+    let mut p = dirs::config_dir()?;
+    p.push("sjnmusic-gui");
+    p.push("connection.txt");
+    Some(p)
+}
+
+fn persist_connection(host: &str, port: u16) {
+    if let Some(path) = connection_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, format!("{}\n{}\n", host, port));
+    }
+}
+
+/// Load the saved host/port if a valid connection file exists.
+pub fn load_persisted_connection() -> Option<(String, u16)> {
+    let path = connection_path()?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let mut lines = text.lines();
+    let host = lines.next()?.trim();
+    let port = lines.next()?.trim().parse::<u16>().ok()?;
+    if host.is_empty() || port == 0 {
+        return None;
+    }
+    Some((host.to_string(), port))
 }
 
 // ---------------------------------------------------------------------

@@ -22,11 +22,17 @@ fn main() -> eframe::Result<()> {
     )
     .init();
 
-    let host = env::var("SJNMUSIC_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-    let port: u16 = env::var("SJNMUSIC_PORT")
+    let env_host = env::var("SJNMUSIC_HOST").ok();
+    let env_port: u16 = env::var("SJNMUSIC_PORT")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(14567);
+    // Saved host/port from the Settings view take precedence over the
+    // environment; the env vars remain the fallback for a fresh install.
+    let (host, port) = match crate::views::settings::load_persisted_connection() {
+        Some((h, p)) => (h, p),
+        None => (env_host.unwrap_or_else(|| "127.0.0.1".to_string()), env_port),
+    };
 
     let theme = env::var("SJNMUSIC_THEME")
         .ok()

@@ -31,6 +31,12 @@ pub struct SJNMusicApp {
     // daemons + worker plumbing
     pub daemon: Arc<DaemonClient>,
     pub state: Arc<AppState>,
+
+    // Daemon connection target (editable in Settings).
+    pub daemon_host: String,
+    pub daemon_port: u16,
+    pub daemon_host_input: String,
+    pub daemon_port_input: String,
     pub image_tx: Sender<ImageMessage>,
     pub tick_rx: Receiver<TickMessage>,
     pub image_rx: Receiver<ImageMessage>,
@@ -144,6 +150,8 @@ impl SJNMusicApp {
         cc.egui_ctx.set_visuals(theme.visuals());
 
         let daemon = crate::daemon::shared(&host, port);
+        let daemon_host_input = host.clone();
+        let daemon_port_input = port.to_string();
         let (tick_tx, tick_rx) = std::sync::mpsc::channel();
         let (image_tx, image_rx) = std::sync::mpsc::channel();
         // Clone the sender before `AppState::new` consumes it because
@@ -159,6 +167,10 @@ impl SJNMusicApp {
         Self {
             daemon,
             state,
+            daemon_host: host,
+            daemon_port: port,
+            daemon_host_input,
+            daemon_port_input,
             image_tx,
             tick_rx,
             image_rx,

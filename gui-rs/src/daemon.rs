@@ -611,7 +611,9 @@ impl std::error::Error for DaemonError {}
 /// background poller and the UI thread (one socket pool, no contention).
 #[derive(Clone)]
 pub struct DaemonClient {
-    base: String,
+    /// Base URL, shared by all clones so a settings change applies to the
+    /// poll worker and every view without recreating the client.
+    base: Arc<std::sync::RwLock<String>>,
     agent: Agent,
 }
 
@@ -621,9 +623,29 @@ impl DaemonClient {
             .timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
             .build();
         Self {
-            base: format!("http://{}:{}", host, port),
+            base: Arc::new(std::sync::RwLock::new(format!("http://{}:{}", host, port))),
             agent,
         }
+    }
+
+    fn base_str(&self) -> String {
+        self.base
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// Change the daemon endpoint at runtime. Strips a leading scheme and
+    /// trailing slash from `host` so `http://host/` and `host` both work.
+    pub fn set_endpoint(&self, host: &str, port: u16) {
+        let host = host.trim();
+        let host = host
+            .strip_prefix("http://")
+            .or_else(|| host.strip_prefix("https://"))
+            .unwrap_or(host);
+        let host = host.trim_end_matches('/');
+        let mut base = self.base.write().unwrap_or_else(|p| p.into_inner());
+        *base = format!("http://{}:{}", host, port);
     }
 
     /// Public POST entry point for fire-and-forget UI actions. Returns the
@@ -635,7 +657,7 @@ impl DaemonClient {
         path: &str,
         body: &serde_json::Value,
     ) -> Result<(), DaemonError> {
-        let url = format!("{}{}", self.base, path);
+        let url = format!("{}{}", self.base_str(), path);
         let result = self.agent.post(&url).send_json(ureq::json!(body.clone()));
         match result {
             Ok(_) => Ok(()),
@@ -645,8 +667,8 @@ impl DaemonClient {
     }
 
     /// Endpoint to which requests are sent. Useful for error messages.
-    pub fn base(&self) -> &str {
-        &self.base
+    pub fn base(&self) -> String {
+        self.base_str()
     }
 
     // ----------------------------------------------------------------
@@ -945,7 +967,7 @@ impl DaemonClient {
             .ok_or_else(|| DaemonError::Transport("file name is not valid UTF-8".to_string()))?;
         let url = format!(
             "{}/import/upload?name={}",
-            self.base,
+            self.base_str(),
             urlencoding::encode(filename)
         );
         let file = std::fs::File::open(path)
@@ -1098,7 +1120,7 @@ impl DaemonClient {
         body: Option<&serde_json::Value>,
         timeout: Option<Duration>,
     ) -> Result<T, DaemonError> {
-        let url = format!("{}{}", self.base, path);
+        let url = format!("{}{}", self.base_str(), path);
         let req = match method {
             "GET" => self.agent.get(&url),
             "POST" => self.agent.post(&url),
