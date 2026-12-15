@@ -24,9 +24,7 @@ _LOGGER = logging.getLogger(__name__)
 SUPPORT_FEATURES = (
     MediaPlayerEntityFeature.PLAY
     | MediaPlayerEntityFeature.PAUSE
-    | MediaPlayerEntityFeature.STOP
     | MediaPlayerEntityFeature.NEXT_TRACK
-    | MediaPlayerEntityFeature.PREVIOUS_TRACK
     | MediaPlayerEntityFeature.VOLUME_SET
 )
 
@@ -178,14 +176,6 @@ class SJNMusicMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
         await self._api.pause()
         await self.coordinator.async_request_refresh()
 
-    async def async_media_stop(self) -> None:
-        await self._api.stop()
-        await self.coordinator.async_request_refresh()
-
     async def async_media_next_track(self) -> None:
         await self._api.skip()
-        await self.coordinator.async_request_refresh()
-
-    async def async_media_previous_track(self) -> None:
-        await self._api.previous()
         await self.coordinator.async_request_refresh()
