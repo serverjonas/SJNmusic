@@ -155,7 +155,11 @@ def build_parser() -> argparse.ArgumentParser:
     init_batch.add_argument("queries", nargs="+")
 
     imp = sub.add_parser(
-        "import", help="add local audio files (mp3/flac/ogg/wav) to the library"
+        "import",
+        help=(
+            "add local audio files (mp3/flac/ogg/wav) to the library; local "
+            "files are uploaded, paths that only exist on the daemon are sent as paths"
+        ),
     )
     imp.add_argument("paths", nargs="+", help="file path(s) to import")
 
@@ -319,6 +323,134 @@ def request(args, host, port, method, route, body=None, query=None, timeout=15):
             )
 
     return status, payload
+
+
+AUDIO_EXTS = (".mp3", ".flac", ".ogg", ".oga", ".wav")
+# Read size for the upload progress callback. 256 KiB keeps the counter
+# smooth without adding measurable syscall overhead.
+UPLOAD_CHUNK = 256 * 1024
+# A slow link plus a 500 MiB file needs more than the default 15 s.
+UPLOAD_TIMEOUT = 600
+
+
+def fmt_bytes(n):
+    if n >= 1024 * 1024:
+        return f"{n / (1024 * 1024):.1f} MB"
+    if n >= 1024:
+        return f"{n / 1024:.0f} kB"
+    return f"{n} B"
+
+
+class ProgressReader:
+    """File wrapper that prints upload progress to stderr as it is read."""
+
+    def __init__(self, fh, total, label):
+        self.fh = fh
+        self.total = total
+        self.label = label
+        self.sent = 0
+        self.last_pct = -1
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            size = UPLOAD_CHUNK
+        chunk = self.fh.read(size)
+        self.sent += len(chunk)
+        pct = int(self.sent * 100 / self.total) if self.total else 100
+        if pct != self.last_pct:
+            self.last_pct = pct
+            sys.stderr.write(
+                f"\r  {self.label}: {pct:3d}%  "
+                f"({fmt_bytes(self.sent)} / {fmt_bytes(self.total)})"
+            )
+            sys.stderr.flush()
+        return chunk
+
+
+def upload_file(args, host, port, path):
+    """Send one local file as raw bytes to `/import/upload`.
+
+    Progress is written to stderr so `--json` output on stdout stays
+    machine-readable. The explicit Content-Length keeps the request a plain
+    byte body (no chunked encoding), and the file is reopened on the one
+    auth retry because its reader has already been consumed.
+    """
+    name = os.path.basename(path)
+    size = os.path.getsize(path)
+    route = "/import/upload?" + urllib.parse.urlencode({"name": name})
+    url = f"http://{host}:{port}{route}"
+    explicit = getattr(args, "token", None) or ""
+
+    def send(token):
+        hdrs = {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(size),
+        }
+        if token:
+            hdrs["Authorization"] = f"Bearer {token}"
+        with open(path, "rb") as fh:
+            body = ProgressReader(fh, size, name)
+            req = urllib.request.Request(
+                url=url, data=body, headers=hdrs, method="POST"
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT) as resp:
+                    out = (resp.status, resp.read().decode("utf-8", errors="replace"))
+            except urllib.error.HTTPError as e:
+                out = (e.code, e.read().decode("utf-8", errors="replace"))
+            except urllib.error.URLError as e:
+                sys.stderr.write("\n")
+                print(
+                    f"error: cannot reach daemon at {url}: {e.reason}",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+        sys.stderr.write("\n")
+        return out
+
+    status, payload = send(explicit)
+    if status == 401 and not explicit and is_local(host):
+        fetched = fetch_token(host, port)
+        if fetched:
+            status, payload = send(fetched)
+    return status, payload
+
+
+def do_import(args, host, port, paths):
+    """Import every argument: upload files that exist locally, send the
+    remaining paths to the daemon's `/import` (they must exist there).
+
+    One combined result is printed so the `imported`/`failed` formatter
+    handles both kinds in one list.
+    """
+    imported, failed, daemon_paths = [], [], []
+    for path in paths:
+        if not os.path.isfile(path):
+            daemon_paths.append(path)
+            continue
+        status, payload = upload_file(args, host, port, path)
+        obj = try_parse(payload) or {}
+        if isinstance(obj, dict) and "imported" in obj:
+            imported.extend(obj.get("imported") or [])
+            failed.extend(obj.get("failed") or [])
+        else:
+            err = obj.get("error") if isinstance(obj, dict) else None
+            failed.append({"path": path, "error": err or f"HTTP {status}"})
+
+    if daemon_paths:
+        status, payload = request(
+            args, host, port, "POST", "/import", body={"paths": daemon_paths}
+        )
+        obj = try_parse(payload) or {}
+        if isinstance(obj, dict) and "imported" in obj:
+            imported.extend(obj.get("imported") or [])
+            failed.extend(obj.get("failed") or [])
+        else:
+            err = obj.get("error") if isinstance(obj, dict) else None
+            for path in daemon_paths:
+                failed.append({"path": path, "error": err or f"HTTP {status}"})
+
+    return 200, json.dumps({"imported": imported, "failed": failed})
 
 
 def fmt_secs(s):
@@ -788,9 +920,7 @@ def main(argv=None):
             args, host, port, "POST", "/init/batch", body={"songs": args.queries}
         )
     elif args.cmd == "import":
-        status, payload = request(
-            args, host, port, "POST", "/import", body={"paths": args.paths}
-        )
+        status, payload = do_import(args, host, port, args.paths)
     elif args.cmd == "scan":
         do_scan(args, host, port, getattr(args, "force", False))
         return

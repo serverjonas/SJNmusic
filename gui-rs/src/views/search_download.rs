@@ -31,10 +31,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
     // import row lives here next to the yt-dlp search. The daemon copies
     // the file into its songs dir and registers it.
     ui.horizontal(|ui| {
-        ui.label("Import local file:");
-        // Leave room for the two buttons to the right: `desired_width` of
+        ui.label("Import local files:");
+        // Leave room for the buttons to the right: `desired_width` of
         // INFINITY would let the field eat the whole row and push them out.
-        let field_width = (ui.available_width() - 230.0).max(120.0);
+        let field_width = (ui.available_width() - 260.0).max(120.0);
         let input = ui.add(
             egui::TextEdit::singleline(&mut app.import_path)
                 .hint_text("/path/to/song.mp3 (mp3, flac, ogg, wav)")
@@ -42,20 +42,48 @@ pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
         );
         if ui
             .button("\u{1F4C2} Browse\u{2026}")
-            .on_hover_text("Pick the file in the system file dialog")
+            .on_hover_text("Pick one or more files in the system file dialog")
             .clicked()
         {
             start_browse(app);
         }
-        let can_import = !app.import_path.trim().is_empty();
+        if !app.import_pending.is_empty() {
+            ui.label(
+                egui::RichText::new(format!("{} picked", app.import_pending.len()))
+                    .italics()
+                    .weak(),
+            );
+        }
+        let can_import =
+            !app.import_path.trim().is_empty() || !app.import_pending.is_empty();
         let clicked = ui
-            .add_enabled(can_import, egui::Button::new("\u{1F4C1} Import"))
+            .add_enabled(
+                can_import && !app.import_running,
+                egui::Button::new("\u{1F4C1} Import"),
+            )
             .clicked();
         let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if clicked || (enter && can_import) {
+        if clicked || (enter && can_import && !app.import_running) {
             start_import(app);
         }
     });
+
+    // Upload progress: the daemon receives raw bytes, so the client knows
+    // exactly how much of the current file has left the machine.
+    if app.import_running {
+        match app.import_progress.clone() {
+            Some((idx, total, name, frac)) => ui.add(
+                egui::ProgressBar::new(frac)
+                    .text(format!("Uploading {idx}/{total}: {name}"))
+                    .desired_width(320.0),
+            ),
+            None => ui.add(
+                egui::ProgressBar::new(0.0)
+                    .text("Uploading\u{2026}")
+                    .desired_width(320.0),
+            ),
+        };
+    }
 
     // Direct audio-file URL: the daemon validates the link, downloads it
     // without yt-dlp and stores the URL as the song's permanent source.
@@ -267,18 +295,23 @@ fn flag_color(f: &str) -> egui::Color32 {
 
 /// Open the native file dialog for the import row. `rfd`'s portal backend
 /// blocks until the user answers, so this runs on a worker thread and hands
-/// the picked path back through `app.import_pick_bus`; the field is only
-/// filled in, the user still presses Import (nothing is copied until then).
+/// the picked paths back through `app.import_pick_bus`; nothing is uploaded
+/// until the user presses Import.
 fn start_browse(app: &mut SJNMusicApp) {
     let pick_bus = app.import_pick_bus.clone();
     std::thread::spawn(move || {
         let picked = rfd::FileDialog::new()
             .set_title("Import into the sjnmusic library")
             .add_filter("Audio", &["mp3", "flac", "ogg", "oga", "wav"])
-            .pick_file();
-        if let Some(path) = picked {
+            .pick_files();
+        if let Some(paths) = picked {
             if let Ok(mut slot) = pick_bus.lock() {
-                *slot = Some(path.to_string_lossy().into_owned());
+                *slot = Some(
+                    paths
+                        .into_iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect(),
+                );
             }
         }
     });
@@ -328,36 +361,83 @@ fn start_direct_download(app: &mut SJNMusicApp) {
     });
 }
 
+/// Upload every selected file, one request per file, and report progress
+/// through `import_progress_bus`. One request per file keeps the daemon's
+/// 500 MiB per-upload limit and gives the UI a real per-file bar. Runs off
+/// the UI thread because a large upload takes seconds and the daemon
+/// validates each file before it answers.
 fn start_import(app: &mut SJNMusicApp) {
-    let path = app.import_path.trim().to_string();
-    if path.is_empty() {
+    let mut paths: Vec<String> = Vec::new();
+    let typed = app.import_path.trim().to_string();
+    if !typed.is_empty() {
+        paths.push(typed);
+    }
+    paths.extend(app.import_pending.drain(..));
+    if paths.is_empty() {
         return;
     }
     app.import_path.clear();
+    app.import_running = true;
+    app.import_progress = None;
     let daemon = app.daemon.clone();
     let import_bus = app.import_bus.clone();
     let library_bus = app.library_results_bus.clone();
+    let progress_bus = app.import_progress_bus.clone();
     std::thread::spawn(move || {
-        let outcome = match daemon.import_file(&path) {
-            Ok(resp) => {
-                let mut lines: Vec<String> = resp
-                    .imported
-                    .iter()
-                    .map(|s| format!("Imported \"{}\"", s.name))
-                    .collect();
-                lines.extend(
-                    resp.failed
-                        .iter()
-                        .map(|f| format!("{}: {}", f.path, f.error)),
-                );
-                let msg = lines.join("; ");
-                if resp.imported.is_empty() {
-                    Err(msg)
-                } else {
-                    Ok(msg)
+        let total = paths.len();
+        let mut lines: Vec<String> = Vec::new();
+        let mut failures: Vec<String> = Vec::new();
+        for (i, path) in paths.iter().enumerate() {
+            let display = std::path::Path::new(path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(path)
+                .to_string();
+            let bus = progress_bus.clone();
+            let label = display.clone();
+            let result = daemon.import_upload(
+                std::path::Path::new(path),
+                move |sent, size| {
+                    let frac = if size > 0 {
+                        sent as f32 / size as f32
+                    } else {
+                        1.0
+                    };
+                    if let Ok(mut slot) = bus.lock() {
+                        *slot = Some((
+                            i + 1,
+                            total,
+                            label.clone(),
+                            frac.clamp(0.0, 1.0),
+                        ));
+                    }
+                },
+            );
+            match result {
+                Ok(resp) => {
+                    for s in &resp.imported {
+                        lines.push(format!("Imported \"{}\"", s.name));
+                    }
+                    for f in &resp.failed {
+                        failures.push(format!("{}: {}", f.path, f.error));
+                    }
+                    if resp.imported.is_empty() && resp.failed.is_empty() {
+                        failures.push(format!("{display}: daemon returned nothing"));
+                    }
                 }
+                Err(e) => failures.push(format!("{display}: {e}")),
             }
-            Err(e) => Err(format!("Import failed: {e}")),
+        }
+        let imported = lines.len();
+        lines.extend(failures.iter().cloned());
+        let outcome = if imported == 0 {
+            Err(if lines.is_empty() {
+                "Nothing was imported".to_string()
+            } else {
+                lines.join("; ")
+            })
+        } else {
+            Ok(lines.join("; "))
         };
         if let Ok(mut slot) = import_bus.lock() {
             *slot = Some(outcome);

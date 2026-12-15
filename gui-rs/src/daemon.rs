@@ -884,6 +884,58 @@ impl DaemonClient {
         self.post_json("/import", &serde_json::json!({ "path": path }))
     }
 
+    /// Upload one local file to `POST /import/upload` as a raw byte body.
+    ///
+    /// This works with a remote daemon: the bytes travel over HTTP instead
+    /// of the daemon trying to read a path that only exists here. The
+    /// daemon validates the file as audio, keeps its embedded tags and
+    /// applies the same 500 MiB limit as its URL download path.
+    ///
+    /// `progress` is called with `(bytes_sent, total_bytes)` after every
+    /// chunk, so the UI can show a real bar rather than a spinner.
+    pub fn import_upload<F>(
+        &self,
+        path: &std::path::Path,
+        progress: F,
+    ) -> Result<ImportResponse, DaemonError>
+    where
+        F: FnMut(u64, u64),
+    {
+        let meta = std::fs::metadata(path)
+            .map_err(|e| DaemonError::Transport(format!("{}: {e}", path.display())))?;
+        let total = meta.len();
+        let filename = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| DaemonError::Transport("file name is not valid UTF-8".to_string()))?;
+        let url = format!(
+            "{}/import/upload?name={}",
+            self.base,
+            urlencoding::encode(filename)
+        );
+        let file = std::fs::File::open(path)
+            .map_err(|e| DaemonError::Transport(format!("{}: {e}", path.display())))?;
+        let mut progress = progress;
+        let mut body = UploadProgress {
+            inner: file,
+            total,
+            sent: 0,
+            on_progress: &mut progress,
+        };
+        let result = self
+            .agent
+            .post(&url)
+            .set("Content-Type", "application/octet-stream")
+            .set("Content-Length", &total.to_string())
+            .timeout(Duration::from_secs(600))
+            .send(&mut body);
+        match result {
+            Ok(resp) => parse_response(resp),
+            Err(ureq::Error::Status(status, resp)) => Err(read_api_error(status, resp)),
+            Err(ureq::Error::Transport(e)) => Err(DaemonError::Transport(e.to_string())),
+        }
+    }
+
     pub fn create_playlist(&self, name: &str) -> Result<Playlist, DaemonError> {
         self.post_json("/playlists", &serde_json::json!({"name": name}))
     }
@@ -1040,6 +1092,25 @@ impl DaemonClient {
             }
             Err(ureq::Error::Transport(e)) => Err(DaemonError::Transport(e.to_string())),
         }
+    }
+}
+
+/// `Read` wrapper that reports how many bytes ureq has already sent. The
+/// daemon ignores chunk sizes, so a plain reader is enough — no multipart
+/// encoding and no extra dependency.
+struct UploadProgress<'a, R: std::io::Read, F: FnMut(u64, u64)> {
+    inner: R,
+    total: u64,
+    sent: u64,
+    on_progress: &'a mut F,
+}
+
+impl<R: std::io::Read, F: FnMut(u64, u64)> std::io::Read for UploadProgress<'_, R, F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.sent += n as u64;
+        (self.on_progress)(self.sent, self.total);
+        Ok(n)
     }
 }
 

@@ -87,14 +87,24 @@ pub struct SJNMusicApp {
     /// Local-file import row (Search + Download view): the typed path plus
     /// the result slot the worker writes its `Ok`/`Err` toast message into.
     pub import_path: String,
+    /// Files picked in the multi-select dialog. The text field holds one
+    /// manual path; extra picks wait here until Import is pressed.
+    pub import_pending: Vec<String>,
+    /// Live upload progress: `(file_index, file_count, file_name, 0..1)`.
+    /// Written by the upload worker, drained on the next `update()`.
+    pub import_progress: Option<(usize, usize, String, f32)>,
+    pub import_progress_bus:
+        Arc<std::sync::Mutex<Option<(usize, usize, String, f32)>>>,
+    /// True from the Import click until the worker reports back, so the
+    /// row can show the bar before the first chunk arrives.
+    pub import_running: bool,
     /// Direct audio-file URL row in Search + Download.
     pub direct_url: String,
     pub import_bus: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
-    /// Path returned by the native "Browse…" dialog. The picker blocks on a
-    /// worker thread, so the choice is parked here and drained into
-    /// `import_path` on the next `update()`; `None` means no pick (yet or
-    /// cancelled).
-    pub import_pick_bus: Arc<std::sync::Mutex<Option<String>>>,
+    /// Paths returned by the native "Browse…" dialog. The picker blocks on
+    /// a worker thread, so the choice is parked here and drained on the
+    /// next `update()`; `None` means no pick (yet or cancelled).
+    pub import_pick_bus: Arc<std::sync::Mutex<Option<Vec<String>>>>,
 
     pub history_data: Vec<HistoryEntry>,
     pub history_loading: bool,
@@ -193,6 +203,10 @@ impl SJNMusicApp {
             search_picking: false,
 
             import_path: String::new(),
+            import_pending: Vec::new(),
+            import_progress: None,
+            import_progress_bus: Arc::new(std::sync::Mutex::new(None)),
+            import_running: false,
             direct_url: String::new(),
             import_bus: Arc::new(std::sync::Mutex::new(None)),
             import_pick_bus: Arc::new(std::sync::Mutex::new(None)),
@@ -321,8 +335,23 @@ impl SJNMusicApp {
             .lock()
             .ok()
             .and_then(|mut slot| slot.take());
-        if let Some(path) = picked {
-            self.import_path = path;
+        if let Some(paths) = picked {
+            if paths.len() == 1 {
+                self.import_path = paths.into_iter().next().unwrap_or_default();
+                self.import_pending.clear();
+            } else if !paths.is_empty() {
+                self.import_path.clear();
+                self.import_pending = paths;
+            }
+        }
+        // Upload progress from the import worker (one file at a time).
+        let progress = self
+            .import_progress_bus
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        if let Some(p) = progress {
+            self.import_progress = Some(p);
         }
         // Import outcome: the worker that ran `/import` also refreshed the
         // library cache, so all that is left is the toast. Take the value out
@@ -334,8 +363,16 @@ impl SJNMusicApp {
             .ok()
             .and_then(|mut slot| slot.take());
         match import_outcome {
-            Some(Ok(msg)) => self.push_toast(msg, ToastLevel::Success),
-            Some(Err(msg)) => self.push_toast(msg, ToastLevel::Error),
+            Some(Ok(msg)) => {
+                self.import_running = false;
+                self.import_progress = None;
+                self.push_toast(msg, ToastLevel::Success)
+            }
+            Some(Err(msg)) => {
+                self.import_running = false;
+                self.import_progress = None;
+                self.push_toast(msg, ToastLevel::Error)
+            }
             None => {}
         }
 

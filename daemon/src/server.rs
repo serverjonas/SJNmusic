@@ -87,6 +87,131 @@ fn read_body(request: &mut Request) -> Result<String, std::io::Error> {
     Ok(s)
 }
 
+/// `POST /import/upload?name=FILE`: the body is the file itself.
+///
+/// The bytes stream straight into a temp file in the songs dir, capped at
+/// the same 500 MiB limit the URL download path uses, so a runaway client
+/// cannot fill the SD card. Only then is the file validated and registered
+/// (with its embedded tags). The upload runs on the request thread, so a
+/// big upload blocks other HTTP calls until it finishes; playback is
+/// unaffected because it runs on its own audio thread.
+fn handle_import_upload(
+    mut request: Request,
+    state: Arc<Mutex<DaemonState>>,
+    url: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let params = parse_query(url);
+    let name = params
+        .get("name")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let name = match name {
+        Some(n) => n,
+        None => {
+            let resp = error_response("missing 'name' query parameter");
+            return Ok(request.respond(resp)?);
+        }
+    };
+    let ext = std::path::Path::new(&name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !crate::remote::AUDIO_EXTS.contains(&ext.as_str()) {
+        let resp = error_response(format!(
+            "unsupported audio format '.{ext}' (supported: {})",
+            crate::remote::AUDIO_EXTS.join(", ")
+        ));
+        return Ok(request.respond(resp)?);
+    }
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp = crate::paths::songs_dir().join(format!(".upload-{stamp}.{ext}"));
+    if let Some(parent) = temp.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            let resp = error_response(format!("create library dir: {e}"));
+            return Ok(request.respond(resp)?);
+        }
+    }
+
+    let limit = crate::remote::MAX_AUDIO_BYTES;
+    let received = (|| -> Result<u64, String> {
+        let mut file =
+            std::fs::File::create(&temp).map_err(|e| format!("create temp file: {e}"))?;
+        // Bind the reader first: `take` needs a sized receiver, and
+        // `as_reader()` returns `&mut dyn Read`.
+        let reader: &mut dyn std::io::Read = request.as_reader();
+        let mut limited = std::io::Read::take(reader, limit + 1);
+        let bytes = std::io::copy(&mut limited, &mut file).map_err(|e| format!("read upload: {e}"))?;
+        file.sync_all().map_err(|e| format!("flush upload: {e}"))?;
+        Ok(bytes)
+    })();
+
+    let bytes = match received {
+        Ok(b) if b == 0 => {
+            let _ = std::fs::remove_file(&temp);
+            let resp = error_response("upload was empty");
+            return Ok(request.respond(resp)?);
+        }
+        Ok(b) if b > limit => {
+            let _ = std::fs::remove_file(&temp);
+            let resp = json_response(
+                413,
+                &ApiError {
+                    error: format!("upload exceeds the {} MiB limit", limit / (1024 * 1024)),
+                },
+            );
+            return Ok(request.respond(resp)?);
+        }
+        Ok(b) => b,
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp);
+            warn!("Upload failed: {e}");
+            let resp = error_response(e);
+            return Ok(request.respond(resp)?);
+        }
+    };
+
+    let imported = {
+        let mut st = match state.lock() {
+            Ok(s) => s,
+            Err(p) => {
+                error!("State mutex poisoned: {p}");
+                let _ = std::fs::remove_file(&temp);
+                let resp = error_response("internal state error");
+                return Ok(request.respond(resp)?);
+            }
+        };
+        st.import_uploaded(&temp, &name)
+    };
+    // `import_uploaded` consumes the temp file on success; anything left
+    // (duplicate, invalid audio, copy error) is cleaned up here.
+    if temp.exists() {
+        let _ = std::fs::remove_file(&temp);
+    }
+
+    match imported {
+        Ok(song) => {
+            info!("Accepted upload {name} ({bytes} bytes) as song {}", song.id);
+            let id = song.id;
+            let resp = json_response(
+                200,
+                &serde_json::json!({ "imported": [song], "failed": [] }),
+            );
+            metadata::maybe_recognize_async(id);
+            Ok(request.respond(resp)?)
+        }
+        Err(e) => {
+            warn!("Upload {name} rejected: {e}");
+            let resp = error_response(e);
+            Ok(request.respond(resp)?)
+        }
+    }
+}
+
 fn handle(
     mut request: Request,
     state: Arc<Mutex<DaemonState>>,
@@ -137,6 +262,7 @@ fn handle(
                 "POST /init {song} or {name?, url} (async; url may be an audio-file URL)",
                 "POST /init/batch {songs:[...]}",
                 "POST /import {path} or {paths:[...]} (add local audio files to the library)",
+                "POST /import/upload?name=FILE (raw audio bytes in the body; adds the uploaded file to the library)",
                 "GET  /metadata/status",
                 "GET  /metadata/settings",
                 "POST /metadata/settings (update the [metadata] config section)",
@@ -207,6 +333,12 @@ fn handle(
         return Ok(request.respond(resp)?);
     }
 
+    // `/import/upload` carries raw audio bytes, not JSON, so it is handled
+    // before the text body read below (which would fail on binary data).
+    if matches!(route, Route::ImportUpload) {
+        return handle_import_upload(request, state, url);
+    }
+
     let mut body_text = String::new();
     if matches!(method, Method::Post | Method::Delete | Method::Put | Method::Patch) {
         match read_body(&mut request) {
@@ -237,6 +369,8 @@ fn handle(
 
     let response = match route {
         Route::Help => unreachable!(),
+        // `/import/upload` is intercepted before the JSON body read.
+        Route::ImportUpload => unreachable!("/import/upload is intercepted before this match"),
         // /auth/token and /auth/pair are intercepted at the top of
         // `handle()` (before the auth gate) and short-circuited with an
         // explicit `return`. After that gate they cannot reach this
@@ -868,6 +1002,7 @@ enum Route {
     InitAsync,
     InitBatch,
     Import,
+    ImportUpload,
     PlayAll,
     Skip,
     QueueShuffle,
@@ -927,6 +1062,7 @@ fn route_for(method: &Method, path: &str) -> Route {
         (Method::Post, "/del") => Route::Del,
         (Method::Post, "/init") => Route::InitAsync,
         (Method::Post, "/init/batch") => Route::InitBatch,
+        (Method::Post, "/import/upload") => Route::ImportUpload,
         (Method::Post, "/import") => Route::Import,
         (Method::Post, "/play/all") => Route::PlayAll,
         (Method::Post, "/skip") => Route::Skip,

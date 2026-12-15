@@ -371,6 +371,101 @@ pub fn read_file_tags(path: &str) -> Result<TrackTags, String> {
     })
 }
 
+/// Copy the tags already embedded in `path` onto `song_id`.
+///
+/// Uploaded files arrive with whatever the user's ripper wrote into them,
+/// so the library row can start with real title/artist/album values
+/// instead of a file name. Only empty columns are filled (`COALESCE`) and
+/// the row is marked `tagged`, which a later recognition pass may
+/// overwrite. Returns the number of non-empty fields that were stored.
+pub fn apply_file_tags(conn: &Connection, song_id: i64, path: &str) -> Result<usize, String> {
+    let t = read_file_tags(path)?;
+    let filled = [
+        t.title.is_some(),
+        t.artist.is_some(),
+        t.album.is_some(),
+        t.album_artist.is_some(),
+        t.composer.is_some(),
+        t.genre.is_some(),
+        t.track_number.is_some(),
+        t.disc_number.is_some(),
+        t.release_year.is_some(),
+        t.isrc.is_some(),
+        t.label.is_some(),
+        t.bpm.is_some(),
+    ]
+    .into_iter()
+    .filter(|v| *v)
+    .count();
+    if filled == 0 {
+        return Ok(0);
+    }
+    let now = unix_secs();
+    conn.execute(
+        "UPDATE songs SET
+            title = COALESCE(title, :title),
+            artist = COALESCE(artist, :artist),
+            album = COALESCE(album, :album),
+            album_artist = COALESCE(album_artist, :album_artist),
+            composer = COALESCE(composer, :composer),
+            songwriter = COALESCE(songwriter, :songwriter),
+            arranger = COALESCE(arranger, :arranger),
+            performer = COALESCE(performer, :performer),
+            release_date = COALESCE(release_date, :release_date),
+            release_year = COALESCE(release_year, :release_year),
+            track_number = COALESCE(track_number, :track_number),
+            track_total = COALESCE(track_total, :track_total),
+            disc_number = COALESCE(disc_number, :disc_number),
+            disc_total = COALESCE(disc_total, :disc_total),
+            genre = COALESCE(genre, :genre),
+            language = COALESCE(language, :language),
+            isrc = COALESCE(isrc, :isrc),
+            label = COALESCE(label, :label),
+            catalog_number = COALESCE(catalog_number, :catalog_number),
+            barcode = COALESCE(barcode, :barcode),
+            bpm = COALESCE(bpm, :bpm),
+            musical_key = COALESCE(musical_key, :musical_key),
+            musicbrainz_recording_id = COALESCE(musicbrainz_recording_id, :mb_recording),
+            musicbrainz_release_id = COALESCE(musicbrainz_release_id, :mb_release),
+            acoustid_id = COALESCE(acoustid_id, :acoustid_id),
+            metadata_status = 'tagged',
+            metadata_source = COALESCE(metadata_source, 'file_tags'),
+            metadata_last_updated_at = :now
+         WHERE id = :id",
+        rusqlite::named_params! {
+            ":title": t.title,
+            ":artist": t.artist,
+            ":album": t.album,
+            ":album_artist": t.album_artist,
+            ":composer": t.composer,
+            ":songwriter": t.songwriter,
+            ":arranger": t.arranger,
+            ":performer": t.performer,
+            ":release_date": t.release_date,
+            ":release_year": t.release_year,
+            ":track_number": t.track_number,
+            ":track_total": t.track_total,
+            ":disc_number": t.disc_number,
+            ":disc_total": t.disc_total,
+            ":genre": t.genre,
+            ":language": t.language,
+            ":isrc": t.isrc,
+            ":label": t.label,
+            ":catalog_number": t.catalog_number,
+            ":barcode": t.barcode,
+            ":bpm": t.bpm,
+            ":musical_key": t.musical_key,
+            ":mb_recording": t.musicbrainz_recording_id,
+            ":mb_release": t.musicbrainz_release_id,
+            ":acoustid_id": t.acoustid_id,
+            ":now": now,
+            ":id": song_id,
+        },
+    )
+    .map_err(|e| format!("could not store file tags: {e}"))?;
+    Ok(filled)
+}
+
 // ---------------------------------------------------------------------
 // Chromaprint fingerprint
 // ---------------------------------------------------------------------

@@ -1107,6 +1107,128 @@ impl DaemonState {
         })
     }
 
+    /// Register a file that a remote client uploaded to `temp`.
+    ///
+    /// `filename` is the client's original name: its extension decides the
+    /// stored container, its stem is the fallback song name, and embedded
+    /// tags become the row's initial metadata. The bytes are parsed as
+    /// audio before anything enters the library, so a renamed HTML page or
+    /// a truncated transfer is rejected. The temp file is consumed on
+    /// success and left alone on failure, so the caller can clean it up.
+    pub fn import_uploaded(
+        &mut self,
+        temp: &std::path::Path,
+        filename: &str,
+    ) -> Result<Song, String> {
+        let src_name = std::path::Path::new(filename);
+        let ext = src_name
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .filter(|e| !e.is_empty())
+            .unwrap_or_default();
+        if !AUDIO_EXTS.contains(&ext.as_str()) {
+            return Err(format!(
+                "unsupported audio format '.{ext}' (supported: {})",
+                AUDIO_EXTS.join(", ")
+            ));
+        }
+
+        let meta = std::fs::metadata(temp).map_err(|e| format!("cannot read upload: {e}"))?;
+        if !meta.is_file() {
+            return Err("upload is not a file".to_string());
+        }
+        if meta.len() < 128 {
+            return Err("uploaded file is too small to be audio".to_string());
+        }
+        lofty::read_from_path(temp)
+            .map_err(|e| format!("uploaded file is not a valid audio file: {e}"))?;
+
+        let tags = crate::metadata::read_file_tags(&temp.to_string_lossy()).unwrap_or_default();
+        let file_stem = src_name
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("import");
+        let base_name = tags
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(file_stem);
+
+        let content_hash = sha256_file(temp);
+        {
+            let conn = self.lock_conn();
+            if let Some(hash) = content_hash.as_deref() {
+                if let Some(existing) = find_import_duplicate(&conn, "", Some(hash)) {
+                    info!(
+                        "Re-upload of {filename} matches existing song {} (id={}); keeping its source",
+                        existing.name, existing.id
+                    );
+                    return Ok(existing);
+                }
+            }
+        }
+
+        let name = self.unique_song_name(base_name, &ext);
+        let dest = song_path_with_ext(&name, &ext);
+        if let Some(parent) = std::path::Path::new(&dest).parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        // The upload lands in the songs dir, so `rename` is atomic. A temp
+        // dir on another filesystem falls back to copy + remove.
+        if std::fs::rename(temp, &dest).is_err() {
+            std::fs::copy(temp, &dest)
+                .map_err(|e| format!("failed to store upload in {dest}: {e}"))?;
+            let _ = std::fs::remove_file(temp);
+        }
+
+        let conn = self.lock_conn();
+        let id = Self::insert_song(&conn, &name, &dest).map_err(|e| e.to_string())?;
+        let duration_secs = probe_duration_secs(&dest);
+        if let Some(secs) = duration_secs {
+            if let Err(e) = Self::update_duration_secs(&conn, id, secs) {
+                warn!("Could not update duration_secs for {name}: {e}");
+            }
+        }
+        let now = unix_secs();
+        let source_metadata = serde_json::json!({
+            "original_filename": filename,
+            "uploaded_at": now,
+        })
+        .to_string();
+        if let Err(e) = conn.execute(
+            "UPDATE songs SET
+                 content_hash  = ?1,
+                 source_type   = 'upload',
+                 source_path   = NULL,
+                 source_created_at = ?2,
+                 source_metadata   = ?3
+             WHERE id = ?4 AND (source_type IS NULL OR source_type = '')",
+            params![content_hash, now, source_metadata, id],
+        ) {
+            warn!("Could not record upload source for {name}: {e}");
+        }
+        let tagged = match crate::metadata::apply_file_tags(&conn, id, &dest) {
+            Ok(n) => n,
+            Err(e) => {
+                warn!("Could not apply file tags for {name}: {e}");
+                0
+            }
+        };
+        let song = conn
+            .query_row("SELECT * FROM songs WHERE id = ?1", params![id], song_from_row)
+            .map_err(|e| format!("could not read back song {id}: {e}"))?;
+        drop(conn);
+
+        info!(
+            "Imported upload {filename} as {name} (id={id}, {tagged} tag field(s)) at {dest}"
+        );
+        Ok(song)
+    }
+
     /// Import every path, collecting per-file failures so one bad file does
     /// not abort a whole batch. Never panics: each error becomes an
     /// `ImportFailure` the CLI/GUI can render.

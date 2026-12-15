@@ -14,6 +14,7 @@ It is designed to provide a fast and lightweight way to manage a personal music 
 * Command-line client (`sjnmusic`)
 * Graphical user interface
 * Asynchronous downloads
+* Upload of local files from a remote client, with progress
 * Local metadata database
 * Shuffle and repeat modes
 * Playback history and statistics
@@ -70,6 +71,20 @@ Show playback status:
 ```bash
 cli/sjnmusic status
 ```
+
+Add local audio files to the library. Files on this machine are uploaded
+to the daemon, so this also works when the daemon runs on another host:
+
+```bash
+cli/sjnmusic import "song.mp3" "other.flac"
+```
+
+A path that only exists on the daemon host is still sent as a path. The
+upload prints its progress in percent, and the daemon stores the tags
+(title, artist, album) that are already inside the file.
+
+The GUI does the same: **Search + Download → Browse…** lets you pick one or
+more files and shows a progress bar while they upload.
 
 ## Download Support
 

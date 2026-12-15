@@ -42,7 +42,7 @@ Authentication is optional and token-based.
 | `403` | Localhost-only endpoint called from off-host |
 | `404` | Unknown route or unknown song/id |
 | `409` | Conflicting state (a scan is already running) |
-| `413` | Queue is full (`max_queue_size` reached) |
+| `413` | Queue is full (`max_queue_size` reached), or an upload is larger than 500 MiB |
 
 ## Routes
 
@@ -58,7 +58,8 @@ Authentication is optional and token-based.
 | ------ | ---- | ----------- |
 | `GET` | `/songs?q=` | All songs, sorted by name. Optional `q` is a SQL `LIKE` substring filter |
 | `GET` | `/songs/{id}` | One song with full metadata and original source |
-| `POST` | `/import` | Copy local audio files into the library. Body: `{"path": "..."}` or `{"paths": ["...", "..."]}` (also accepts `file` / `files`) |
+| `POST` | `/import` | Copy local audio files into the library. Body: `{"path": "..."}` or `{"paths": ["...", "..."]}` (also accepts `file` / `files`). Paths are resolved on the daemon host |
+| `POST` | `/import/upload?name=FILE` | Upload one audio file from the client. The request body is the raw file, not JSON. Limit: 500 MiB |
 | `POST` | `/del` | Delete a song from the database, disk, and queue. Body/query names the song |
 
 ### Downloads and search
@@ -77,6 +78,36 @@ Authentication is optional and token-based.
 `/init` accepts a direct audio-file URL as well as a video page/`ytsearch`
 expression. A direct URL is probed, downloaded, validated, and stored once —
 re-submitting the same URL returns the existing library row.
+
+### Uploading a file
+
+`POST /import/upload?name=FILE` takes the file itself as the request body.
+Use this when the file is on the client machine and the daemon runs
+somewhere else; `/import` only sees paths on the daemon host.
+
+```bash
+curl -X POST \
+  -H "Content-Type: application/octet-stream" \
+  --data-binary @"song.mp3" \
+  "http://127.0.0.1:14567/import/upload?name=song.mp3"
+```
+
+Notes:
+
+* `name` must carry a supported extension: `.mp3`, `.flac`, `.ogg`, `.oga`,
+  `.wav`. The extension also decides the stored file name.
+* The body is limited to 500 MiB. A larger body returns `413`.
+* The daemon parses the bytes as audio before it registers anything. A
+  renamed HTML page or a cut-off transfer is rejected with `400`.
+* Embedded tags are read first: the song name uses the tag title, and
+  title, artist, album and the other tag fields are stored on the row.
+* Re-uploading the same bytes returns the existing song instead of a
+  second copy.
+* The upload is handled on the request thread. A large upload delays other
+  HTTP calls until it ends. Playback continues on its own thread.
+
+The answer has the same shape as `/import`:
+`{"imported": [Song], "failed": []}`.
 
 ### Queue and playback
 
@@ -472,6 +503,7 @@ artist-mismatch, …) and fan uploads never auto-pick.
 | Route | Response |
 | ----- | -------- |
 | `POST /import` | `{"imported": [Song, ...], "failed": [{"path": "...", "error": "..."}]}` |
+| `POST /import/upload?name=FILE` | `{"imported": [Song], "failed": []}` |
 | `POST /init` | `{"job_id": 1, "status": "queued"}` |
 | `POST /init/batch` | `{"job_ids": [1, 2, ...]}` |
 | `POST /play/all` | `{"queued": 120}` |
