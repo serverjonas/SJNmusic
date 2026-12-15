@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
 )
+from homeassistant.util import dt as dt_util
 
 from .api import SJNMusicAPI
 from .const import DOMAIN
@@ -147,7 +148,7 @@ class SJNMusicMediaPlayer(CoordinatorEntity, MediaPlayerEntity):
 
     @property
     def media_position_updated_at(self) -> Any | None:
-        return None
+        return dt_util.utcnow()
 
     @property
     def media_content_id(self) -> str | None:
