@@ -10,8 +10,10 @@ use serde::{Deserialize, Serialize};
 use strsim::jaro_winkler;
 
 use crate::audio::{probe_duration_secs, AudioHandle};
+use crate::config::SmartConfig;
 use crate::paths::{song_path, song_path_with_ext, songs_dir};
 use crate::remote;
+use crate::smart::{self, ListeningEvent, SmartEngine};
 
 /// Audio containers accepted by local-file import. Deliberately limited to
 /// what rodio 0.19 can decode out of the box (mp3, flac, vorbis, wav) — an
@@ -368,6 +370,12 @@ pub struct DaemonState {
     /// the caller doesn't specify `?limit=N`. Used by the CLI's interactive
     /// picker.
     pub search_count: usize,
+    /// Adaptive Smart playback engine. Exactly one instance exists per
+    /// daemon, so both CLI and GUI share the same queue management and
+    /// preference model.
+    pub smart: SmartEngine,
+    /// Session id used for listening events when Smart is not active.
+    pub daemon_session_id: String,
 }
 
 impl DaemonState {
@@ -378,9 +386,15 @@ impl DaemonState {
         repeat_mode: RepeatMode,
         audio_handle: Arc<AudioHandle>,
         search_count: usize,
+        smart_cfg: SmartConfig,
     ) -> Self {
         let queue = Self::load_queue_from_db(&conn);
         info!("Restored queue with {} song(s) from DB", queue.len());
+        let now = unix_secs();
+        let events = smart::load_events(&conn);
+        let mut smart = SmartEngine::new(smart_cfg);
+        smart.load_events(&events, now);
+        info!("Loaded {} listening event(s) for Smart preferences", events.len());
         Self {
             conn: Mutex::new(conn),
             queue,
@@ -395,6 +409,8 @@ impl DaemonState {
             fuzzy_threshold,
             max_queue_size,
             search_count,
+            smart,
+            daemon_session_id: format!("session-{}-{}", now, unix_nanos()),
         }
     }
 
@@ -537,17 +553,171 @@ impl DaemonState {
         Ok(())
     }
 
-    fn write_history(
-        conn: &Connection,
-        song_id: i64,
-        played_at: i64,
-        duration_secs_played: i64,
-    ) -> rusqlite::Result<()> {
-        conn.execute(
-            "INSERT INTO history (song_id, played_at, duration_secs_played) VALUES (?1, ?2, ?3)",
-            params![song_id, played_at, duration_secs_played],
-        )?;
+    fn persist_queue(&self) -> Result<(), String> {
+        let conn = self.lock_conn();
+        Self::queue_clear_db(&conn).map_err(|e| e.to_string())?;
+        for s in &self.queue {
+            Self::queue_append_db(&conn, s.id).map_err(|e| e.to_string())?;
+        }
         Ok(())
+    }
+
+    fn new_listening_event(
+        &self,
+        song: &Song,
+        listened_secs: f64,
+        duration_hint: Option<f64>,
+        completed: bool,
+        skipped: bool,
+    ) -> ListeningEvent {
+        let session_id = if self.smart.active {
+            self.smart
+                .session_id
+                .clone()
+                .unwrap_or_else(|| self.daemon_session_id.clone())
+        } else {
+            self.daemon_session_id.clone()
+        };
+        let duration = song
+            .duration_secs
+            .filter(|d| *d > 0.0)
+            .or_else(|| duration_hint.filter(|d| *d > 0.0))
+            .unwrap_or(0.0);
+        let listened = listened_secs.max(0.0);
+        ListeningEvent {
+            song_id: song.id,
+            timestamp: unix_secs(),
+            session_id,
+            listened_secs: listened,
+            track_duration_secs: duration,
+            percentage_listened: smart::compute_percentage(listened, duration, completed),
+            completed,
+            skipped,
+            skip_position_secs: if skipped { Some(listened) } else { None },
+        }
+    }
+
+    /// Persist one listening event in the existing history table and update
+    /// the in-memory Smart preference cache immediately.
+    pub fn record_listening_event(&mut self, event: ListeningEvent) {
+        {
+            let conn = self.lock_conn();
+            if let Err(e) = smart::write_event(&conn, &event) {
+                warn!(
+                    "failed to write listening event for song {}: {e}",
+                    event.song_id
+                );
+            }
+        }
+        let now = unix_secs();
+        self.smart.apply_event(&event, now);
+    }
+
+    /// Record a natural track completion, then replenish the Smart queue if
+    /// Smart is active.
+    pub fn record_finished_track(&mut self, song: &Song) {
+        let snap = self.audio_handle.snapshot();
+        let listened = if self.last_elapsed_secs > 0.0 {
+            self.last_elapsed_secs
+        } else {
+            snap.elapsed_secs()
+        };
+        let duration_hint = snap.duration_secs.filter(|d| *d > 0.0);
+        let event = self.new_listening_event(song, listened, duration_hint, true, false);
+        self.record_listening_event(event);
+        if self.smart.active {
+            self.smart_refill();
+        }
+    }
+
+    /// Recompute/refill the rolling Smart queue without blocking playback.
+    /// Keeps the queue free of duplicates and fills to `queue_size` whenever
+    /// enough eligible tracks are available.
+    pub fn smart_refill(&mut self) {
+        if !self.smart.active {
+            return;
+        }
+        let songs = self.all_songs();
+        if songs.is_empty() {
+            return;
+        }
+        let current_id = self.current.as_ref().map(|s| s.id);
+        let before: Vec<i64> = self.queue.iter().map(|s| s.id).collect();
+        let mut updated = self.queue.clone();
+        let mut rng = rand::thread_rng();
+        self.smart
+            .fill_queue(&songs, &mut updated, current_id, &mut rng);
+        let after: Vec<i64> = updated.iter().map(|s| s.id).collect();
+        if before != after {
+            self.queue = updated;
+            if let Err(e) = self.persist_queue() {
+                warn!("failed to persist Smart queue: {e}");
+            }
+            self.cycle_snapshot = self.queue.clone();
+        }
+    }
+
+    /// Activate Smart mode: start a new session and build the initial rolling
+    /// queue of `queue_size` tracks.
+    pub fn start_smart(&mut self) -> Result<SmartStatus, String> {
+        let songs = self.all_songs();
+        if songs.is_empty() {
+            return Err("library is empty".to_string());
+        }
+        if !self.smart.active {
+            let sid = format!("smart-{}-{}", unix_secs(), unix_nanos());
+            self.smart.start_session(sid);
+            self.queue.clear();
+            let current_id = self.current.as_ref().map(|s| s.id);
+            let mut rng = rand::thread_rng();
+            self.smart
+                .fill_queue(&songs, &mut self.queue, current_id, &mut rng);
+            self.persist_queue()?;
+            self.cycle_snapshot = self.queue.clone();
+            info!(
+                "Smart mode started: {} upcoming track(s)",
+                self.queue.len()
+            );
+        } else {
+            self.smart_refill();
+        }
+        Ok(self.smart_status())
+    }
+
+    /// Stop Smart mode cleanly. The learned preferences are kept and the
+    /// current queue is left in place for normal playback.
+    pub fn stop_smart(&mut self) -> SmartStatus {
+        self.deactivate_smart();
+        self.smart_status()
+    }
+
+    fn deactivate_smart(&mut self) {
+        if self.smart.active {
+            self.smart.stop_session();
+            info!("Smart mode stopped (playback mode changed)");
+        }
+    }
+
+    pub fn smart_status(&self) -> SmartStatus {
+        SmartStatus {
+            active: self.smart.active,
+            mode: if self.smart.active {
+                "smart".to_string()
+            } else {
+                "normal".to_string()
+            },
+            session_id: self.smart.session_id.clone(),
+            current: self.current.clone(),
+            queue: self.queue.clone(),
+            queue_size: self.smart.cfg.queue_size,
+            recent_played: self
+                .smart
+                .recent_played
+                .iter()
+                .take(self.smart.cfg.recent_window)
+                .copied()
+                .collect(),
+        }
     }
 
     // ------------------------------------------------------------------
@@ -607,6 +777,7 @@ impl DaemonState {
     /// previous queue order is kept behind it — nothing the user queued
     /// gets thrown away by a `/play`.
     pub fn play(&mut self, query: &str) -> Result<Song, String> {
+        self.deactivate_smart();
         let song = self
             .search(query)
             .ok_or_else(|| format!("song not found: {query}"))?;
@@ -627,6 +798,7 @@ impl DaemonState {
 
     /// Append a song to the end of the queue. Honours `max_queue_size`.
     pub fn add(&mut self, query: &str) -> Result<Song, String> {
+        self.deactivate_smart();
         if self.max_queue_size > 0 && self.queue.len() >= self.max_queue_size {
             return Err(format!(
                 "queue full ({} of {})",
@@ -671,6 +843,9 @@ impl DaemonState {
         {
             self.current = None;
         }
+        if self.smart.active {
+            self.smart_refill();
+        }
         info!("Deleted song {} (id={})", song.name, song.id);
         Ok(song)
     }
@@ -689,6 +864,7 @@ impl DaemonState {
     /// `"library is empty"` to the HTTP layer so the GUI/CLI can render
     /// a useful toast instead of silently doing nothing.
     pub fn play_all_random(&mut self) -> Result<usize, String> {
+        self.deactivate_smart();
         let mut shuffled = self.all_songs();
         if shuffled.is_empty() {
             return Err("library is empty".to_string());
@@ -711,6 +887,7 @@ impl DaemonState {
 
     /// In-place shuffle of the current queue.
     pub fn shuffle_queue(&mut self) -> Result<(), String> {
+        self.deactivate_smart();
         if self.queue.len() < 2 {
             return Ok(());
         }
@@ -1416,6 +1593,7 @@ impl DaemonState {
     /// The cycle snapshot is cleared too, so an active repeat-all cannot
     /// resurrect the queue right after the user emptied it.
     pub fn clear_queue(&mut self) -> Result<(), String> {
+        self.deactivate_smart();
         self.queue.clear();
         self.cycle_snapshot.clear();
         Self::queue_clear_db(&self.lock_conn()).map_err(|e| e.to_string())?;
@@ -1456,18 +1634,6 @@ impl DaemonState {
         Ok(())
     }
 
-    /// Write a history row for `song_id`. Kept separate from queue popping
-    /// so the two can never drift apart (the old `pop_played` wrote history
-    /// for whatever happened to sit at queue[0], which could be a song that
-    /// was never played).
-    pub fn record_history(&self, song_id: i64, secs_played: f64) {
-        let secs_i = secs_played.max(0.0) as i64;
-        let conn = self.lock_conn();
-        if let Err(e) = Self::write_history(&conn, song_id, unix_secs(), secs_i) {
-            warn!("failed to write history for song {song_id}: {e}");
-        }
-    }
-
     /// Promote the head of the queue to `current` and start playing it.
     /// Returns the promoted song. The tick calls this only when the audio
     /// engine is idle.
@@ -1479,6 +1645,9 @@ impl DaemonState {
         self.last_elapsed_secs = 0.0;
         self.audio_handle
             .send(crate::audio::AudioCmd::Play(song.path.clone()));
+        if self.smart.active {
+            self.smart_refill();
+        }
         Some(song)
     }
 
@@ -1490,11 +1659,27 @@ impl DaemonState {
             // Nothing is playing. If the queue still has a head (e.g. the
             // audio engine never got a chance to start it), drop it anyway
             // so "skip" always makes forward progress.
-            return Ok(self.pop_head());
+            let popped = self.pop_head();
+            if self.smart.active {
+                self.smart_refill();
+            }
+            return Ok(popped);
         };
+        let snap = self.audio_handle.snapshot();
+        let elapsed = if snap.elapsed_secs() > 0.0 {
+            snap.elapsed_secs()
+        } else {
+            self.last_elapsed_secs
+        };
+        let duration_hint = snap.duration_secs.filter(|d| *d > 0.0);
+        let event = self.new_listening_event(&skipped, elapsed, duration_hint, false, true);
+        self.record_listening_event(event);
         self.audio_handle.send(crate::audio::AudioCmd::Stop);
         self.promoted_at = None;
         self.last_elapsed_secs = 0.0;
+        if self.smart.active {
+            self.smart_refill();
+        }
         info!("Skipped {}", skipped.name);
         Ok(Some(skipped))
     }
@@ -1502,6 +1687,7 @@ impl DaemonState {
     /// Remove the entry at `pos` (1-based, as shown in `/queue` output)
     /// from the queue without touching playback. Returns the removed song.
     pub fn remove_from_queue(&mut self, pos: usize) -> Result<Song, String> {
+        self.deactivate_smart();
         if pos == 0 {
             return Err("positions are 1-based".to_string());
         }
@@ -1529,6 +1715,7 @@ impl DaemonState {
     /// and drop every entry before it (they were passed over). Entries after
     /// it keep their order. Returns the song now playing.
     pub fn jump_to(&mut self, pos: usize) -> Result<Song, String> {
+        self.deactivate_smart();
         if pos == 0 {
             return Err("positions are 1-based".to_string());
         }
@@ -1542,10 +1729,18 @@ impl DaemonState {
         if let Err(e) = self.delete_first_queue_row(song.id) {
             warn!("failed to remove queue row for song {}: {e}", song.id);
         }
-        // The song playing up to this moment gets its partial history row
-        // (same as a natural end) — it was genuinely heard.
+        // The song playing up to this moment was cut short by the jump:
+        // record it as a skipped listening event with the real position.
         if let Some(prev) = self.current.take() {
-            self.record_history(prev.id, self.last_elapsed_secs);
+            let snap = self.audio_handle.snapshot();
+            let elapsed = if snap.elapsed_secs() > 0.0 {
+                snap.elapsed_secs()
+            } else {
+                self.last_elapsed_secs
+            };
+            let duration_hint = snap.duration_secs.filter(|d| *d > 0.0);
+            let event = self.new_listening_event(&prev, elapsed, duration_hint, false, true);
+            self.record_listening_event(event);
         }
         // Drop the passed-over songs from memory and DB.
         let discarded: Vec<Song> = self.queue.drain(..pos - 1).collect();
@@ -1572,6 +1767,7 @@ impl DaemonState {
 
     /// Move the entry at `pos` (1-based) to a new position in the queue.
     pub fn reorder_queue(&mut self, from: usize, to: usize) -> Result<(), String> {
+        self.deactivate_smart();
         if from == 0 || to == 0 {
             return Err("positions are 1-based".to_string());
         }
@@ -1949,6 +2145,7 @@ impl DaemonState {
     }
 
     pub fn play_playlist(&mut self, name: &str) -> Result<Playlist, String> {
+        self.deactivate_smart();
         let (playlist_id, songs) = {
             let conn = self.lock_conn();
             let playlist_id: i64 = conn
@@ -1992,6 +2189,17 @@ impl DaemonState {
             songs: Self::load_playlist_songs(&conn, playlist_id),
         })
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SmartStatus {
+    pub active: bool,
+    pub mode: String,
+    pub session_id: Option<String>,
+    pub current: Option<Song>,
+    pub queue: Vec<Song>,
+    pub queue_size: usize,
+    pub recent_played: Vec<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

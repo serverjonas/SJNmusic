@@ -17,6 +17,7 @@ It is designed to provide a fast and lightweight way to manage a personal music 
 * Upload of local files from a remote client, with progress
 * Local metadata database
 * Shuffle and repeat modes
+* Adaptive Smart playback mode (personalized rolling queue)
 * Playback history and statistics
 * JSON output for scripting and automation
 
@@ -71,6 +72,44 @@ Show playback status:
 ```bash
 cli/sjnmusic status
 ```
+
+Start adaptive Smart playback (learns from what you finish and skip, keeps a
+rolling queue of 5 upcoming tracks):
+
+```bash
+cli/sjnmusic smart            # activate and print current + upcoming queue
+cli/sjnmusic smart --watch    # keep the display refreshed live
+cli/sjnmusic smart-status     # show Smart status without changing mode
+cli/sjnmusic smart-stop       # leave Smart mode (keeps current queue)
+```
+
+`smart` is also available as a button in the GUI now-playing footer and in
+the Queue view. Switching to normal playback (`play`, `play-all`, `shuffle`,
+`clear`, playlist play, or queue edits) stops Smart mode automatically.
+
+Smart tuning lives in the `[smart]` section of `~/.sjn/music/config.toml`:
+
+```toml
+[smart]
+queue_size = 5
+recent_window = 20
+session_weight = 8.0
+complete_bonus = 1.0
+skip_penalty = 1.0
+skip_curve = 1.5
+repeat_bonus = 0.15
+recency_bonus = 0.3
+recency_days = 14.0
+new_track_bonus = 0.4
+history_half_life_days = 30.0
+exploration = 0.25
+temperature = 2.0
+```
+
+`session_weight` controls how strongly the current session outweighs older
+listening history. `skip_curve` controls how quickly the penalty for skipping
+shrinks near the end of a track. `recent_window` is the number of recently
+played tracks Smart prefers to avoid.
 
 Add local audio files to the library. Files on this machine are uploaded
 to the daemon, so this also works when the daemon runs on another host:

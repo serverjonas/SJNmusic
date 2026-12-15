@@ -559,7 +559,18 @@ impl SJNMusicApp {
     }
 
     fn show_now_playing(&mut self, ui: &mut egui::Ui) {
-        let np: Option<NowPlaying> = self.state.snapshot().now_playing;
+        let snap = self.state.snapshot();
+        let smart_active = snap
+            .now_playing
+            .as_ref()
+            .map(|n| n.mode == "smart")
+            .unwrap_or(false)
+            || snap
+                .queue
+                .as_ref()
+                .map(|q| q.mode == "smart")
+                .unwrap_or(false);
+        let np: Option<NowPlaying> = snap.now_playing;
         ui.horizontal(|ui| {
             match np.as_ref() {
                 Some(np) => {
@@ -574,6 +585,11 @@ impl SJNMusicApp {
                         "playing"
                     } else {
                         "idle"
+                    };
+                    let status = if smart_active {
+                        format!("{}  ·  SMART", status)
+                    } else {
+                        status.to_string()
                     };
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new(&title).strong());
@@ -601,6 +617,18 @@ impl SJNMusicApp {
                         }
                         if ui.button("⏭").clicked() {
                             self.fire_action("/skip", serde_json::json!({}));
+                        }
+                        let smart_label = if smart_active {
+                            "✦ Smart: ON"
+                        } else {
+                            "✦ Smart"
+                        };
+                        if ui.button(smart_label).clicked() {
+                            if smart_active {
+                                self.fire_action("/smart/stop", serde_json::json!({}));
+                            } else {
+                                self.fire_action("/smart", serde_json::json!({}));
+                            }
                         }
                         let mut repeat = np.repeat.clone();
                         egui::ComboBox::from_label("repeat")

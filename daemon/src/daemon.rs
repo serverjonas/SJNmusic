@@ -119,6 +119,7 @@ pub fn run(mut cfg: Config) {
         default_repeat,
         audio_handle.clone(),
         cfg.download.search_count,
+        cfg.smart.clone(),
     )));
 
     // HTTP server thread.
@@ -202,8 +203,12 @@ fn tick(state: &Arc<Mutex<DaemonState>>) {
             } else {
                 let played_secs = state.last_elapsed_secs;
                 debug!("Playback finished for {} (~{played_secs:.1}s)", p.name);
-                state.record_history(p.id, played_secs);
-                apply_repeat_after_end(&mut state, &p);
+                state.record_finished_track(&p);
+                // Smart manages its own rolling queue; repeat modes are for
+                // the ordinary queue modes and must not fight it.
+                if !state.smart.active {
+                    apply_repeat_after_end(&mut state, &p);
+                }
             }
         }
     }

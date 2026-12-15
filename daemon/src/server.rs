@@ -273,6 +273,9 @@ fn handle(
                 "POST /metadata/recognize {song_id|query, force}",
                 "POST /metadata/sync {song_id|query} (DB -> file tags)",
                 "POST /play/all",
+                "GET  /smart (Smart mode status, current track, upcoming queue)",
+                "POST /smart (activate adaptive Smart playback)",
+                "POST /smart/stop (deactivate Smart playback)",
                 "POST /skip",
                 "POST /queue/shuffle",
                 "POST /queue/clear",
@@ -570,7 +573,18 @@ fn handle(
             "queue": state.queue,
             "current": state.current,
             "repeat": state.repeat_mode.as_str(),
+            "mode": if state.smart.active { "smart" } else { "normal" },
+            "smart": state.smart.active,
         })),
+
+        Route::SmartGet => json_response(200, &state.smart_status()),
+
+        Route::SmartStart => match state.start_smart() {
+            Ok(status) => json_response(200, &status),
+            Err(e) => error_response(e),
+        },
+
+        Route::SmartStop => json_response(200, &state.stop_smart()),
 
         Route::NowPlaying => json_response_now_playing(&state),
 
@@ -687,10 +701,9 @@ fn handle(
         },
 
         Route::Skip => match state.skip() {
-            // `skip()` owns the whole transition: stops the audio engine,
-            // clears `current`, writes no history. The response names the
-            // song that WAS playing — not the next one (the old handler
-            // popped queue[0] and reported that, which was simply wrong).
+            // `skip()` owns the whole transition: records the skipped
+            // listening event (for analytics/Smart), stops the audio engine,
+            // clears `current`. The response names the song that WAS playing.
             Ok(Some(s)) => json_response(200, &serde_json::json!({ "skipped": s })),
             Ok(None) => json_response(200, &serde_json::json!({"skipped": null})),
             Err(e) => error_response(e),
@@ -868,6 +881,8 @@ fn json_response_now_playing(state: &DaemonState) -> Response<std::io::Cursor<Ve
             "playing": snap.playing,
             "volume": snap.volume,
             "repeat": state.repeat_mode.as_str(),
+            "mode": if state.smart.active { "smart" } else { "normal" },
+            "smart": state.smart.active,
         }),
     )
 }
@@ -996,6 +1011,9 @@ enum Route {
     Downloads,
     History,
     Stats,
+    SmartGet,
+    SmartStart,
+    SmartStop,
     Play,
     Add,
     Del,
@@ -1058,6 +1076,9 @@ fn route_for(method: &Method, path: &str) -> Route {
         (Method::Get, "/downloads") => Route::Downloads,
         (Method::Get, "/history") => Route::History,
         (Method::Get, "/stats") => Route::Stats,
+        (Method::Get, "/smart") => Route::SmartGet,
+        (Method::Post, "/smart") => Route::SmartStart,
+        (Method::Post, "/smart/stop") => Route::SmartStop,
         (Method::Post, "/add") => Route::Add,
         (Method::Post, "/del") => Route::Del,
         (Method::Post, "/init") => Route::InitAsync,

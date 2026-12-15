@@ -7,10 +7,40 @@ use eframe::egui;
 use crate::app::SJNMusicApp;
 
 pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
-    ui.heading("Queue");
+    let snap = app.state.snapshot();
+    let smart_active = snap
+        .now_playing
+        .as_ref()
+        .map(|n| n.mode == "smart")
+        .unwrap_or(false)
+        || snap
+            .queue
+            .as_ref()
+            .map(|q| q.mode == "smart")
+            .unwrap_or(false);
+
+    ui.horizontal(|ui| {
+        ui.heading("Queue");
+        if smart_active {
+            ui.label(
+                egui::RichText::new("✦ SMART mode active")
+                    .strong()
+                    .color(ui.visuals().selection.stroke.color),
+            );
+        }
+    });
     ui.separator();
 
     ui.horizontal(|ui| {
+        if smart_active {
+            if ui.button("Stop Smart").clicked() {
+                app.fire_action("/smart/stop", serde_json::json!({}));
+                app.push_toast("Smart mode stopped", crate::state::ToastLevel::Info);
+            }
+        } else if ui.button("✦ Start Smart").clicked() {
+            app.fire_action("/smart", serde_json::json!({}));
+            app.push_toast("Smart mode started", crate::state::ToastLevel::Info);
+        }
         if ui.button("Shuffle").clicked() {
             app.fire_action("/queue/shuffle", serde_json::json!({}));
             app.push_toast("Queue shuffled", crate::state::ToastLevel::Info);
@@ -32,11 +62,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
         }
     });
 
-    // Pull from snapshot if not refreshed.
-    if app.queue_data.is_none() {
-        if let Some(np) = app.state.snapshot().queue.clone() {
-            app.queue_data = Some(np);
-        }
+    // Always reflect the latest polled snapshot so Smart queue changes show
+    // up dynamically while the view is open.
+    if let Some(np) = app.state.snapshot().queue.clone() {
+        app.queue_data = Some(np);
     }
 
     let body = match app.queue_data.clone() {

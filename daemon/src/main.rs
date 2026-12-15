@@ -9,6 +9,7 @@ mod paths;
 mod remote;
 mod scan;
 mod server;
+mod smart;
 mod state;
 mod youtube;
 

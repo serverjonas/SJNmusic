@@ -115,8 +115,11 @@ The answer has the same shape as `/import`:
 | ------ | ---- | ----------- |
 | `POST` | `/play` | Put a matched song at the head of the queue and start it |
 | `POST` | `/add` | Append a matched song to the queue (honours the queue size limit) |
-| `POST` | `/play/all` | Replace the queue with the whole library in random order |
-| `POST` | `/skip` | Stop the current track (it is not written to history) |
+| `POST` | `/play/all` | Replace the queue with the whole library in random order (stops Smart) |
+| `GET` | `/smart` | Smart mode status, current track, and rolling upcoming queue |
+| `POST` | `/smart` | Activate Smart playback (starts a new session, builds the 5-track queue) |
+| `POST` | `/smart/stop` | Stop Smart mode cleanly (keeps the learned preferences and queue) |
+| `POST` | `/skip` | Stop the current track (recorded as a skipped listening event) |
 | `GET` | `/queue` | Queue, current track, and repeat mode |
 | `GET` | `/now-playing` | Current track plus live playback state |
 | `POST` | `/queue/shuffle` | Shuffle the queue in place |
@@ -262,9 +265,15 @@ metadata recognition.
 {
   "queue": [ Song, ... ],
   "current": Song | null,
-  "repeat": "off"
+  "repeat": "off",
+  "mode": "normal",
+  "smart": false
 }
 ```
+
+`mode` is `"smart"` while Smart is active, otherwise `"normal"`. Smart keeps
+`queue` at 5 upcoming tracks whenever enough eligible tracks exist, with no
+duplicates.
 
 ```json
 // GET /now-playing
@@ -276,7 +285,9 @@ metadata recognition.
   "paused": false,
   "playing": true,
   "volume": 0.8,
-  "repeat": "all"
+  "repeat": "all",
+  "mode": "normal",
+  "smart": false
 }
 ```
 
@@ -497,6 +508,29 @@ artist-mismatch, …) and fan uploads never auto-pick.
 `result` becomes a `ScanResult` (`total`, `already_complete`, `missing`,
 `scanned`, `recognized`, `not_recognized`, `skipped`, `updated_database`,
 `updated_files`, `errors`, `cancelled`) once the scan finishes.
+
+### Smart mode
+
+```json
+// GET /smart, POST /smart, POST /smart/stop
+{
+  "active": true,
+  "mode": "smart",
+  "session_id": "smart-1750000000-123456789",
+  "current": Song | null,
+  "queue": [ Song, ... ],
+  "queue_size": 5,
+  "recent_played": [ 7, 3, 12 ]
+}
+```
+
+Smart listens to every completed and skipped track from both CLI and GUI. Each
+event is stored permanently in the existing `history` table (same SQLite
+database, no Smart-only database) with the session id, listened duration,
+track duration, listened percentage, completion and skip flags, and skip
+position. The daemon keeps one in-memory preference model shared by all
+clients. The active session is weighted far more strongly than older history;
+the weights are configurable in the `[smart]` section of `config.toml`.
 
 ### Other acknowledgements
 

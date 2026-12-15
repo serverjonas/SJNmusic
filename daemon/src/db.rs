@@ -69,6 +69,17 @@ const SONG_COLUMNS: &[(&str, &str)] = &[
     ("content_hash", "TEXT"),
 ];
 
+/// Listening-event columns added to the existing `history` table so Smart
+/// reuses the same analytics store instead of creating a second database.
+const HISTORY_COLUMNS: &[(&str, &str)] = &[
+    ("session_id", "TEXT"),
+    ("track_duration_secs", "REAL"),
+    ("percentage_listened", "REAL"),
+    ("completed", "INTEGER DEFAULT 0"),
+    ("skipped", "INTEGER DEFAULT 0"),
+    ("skip_position_secs", "REAL"),
+];
+
 /// Open (and configure) the SQLite database, creating tables on first run.
 pub fn open_db() -> Connection {
     ensure_dirs();
@@ -130,6 +141,12 @@ pub fn init_schema(conn: &Connection) {
             song_id              INTEGER NOT NULL,
             played_at            INTEGER NOT NULL,
             duration_secs_played INTEGER NOT NULL,
+            session_id           TEXT,
+            track_duration_secs  REAL,
+            percentage_listened  REAL,
+            completed            INTEGER DEFAULT 0,
+            skipped              INTEGER DEFAULT 0,
+            skip_position_secs   REAL,
             FOREIGN KEY(song_id) REFERENCES songs(id) ON DELETE CASCADE
          );
 
@@ -137,6 +154,8 @@ pub fn init_schema(conn: &Connection) {
             ON history(played_at DESC);
         CREATE INDEX IF NOT EXISTS idx_history_song_id
             ON history(song_id);
+        CREATE INDEX IF NOT EXISTS idx_history_session_id
+            ON history(session_id);
 
         CREATE TABLE IF NOT EXISTS metadata_cache (
             cache_key  TEXT PRIMARY KEY,
@@ -155,6 +174,9 @@ pub fn migrate(conn: &Connection) {
     add_column_if_missing(conn, "songs", "duration_secs", "INTEGER");
     for (column, decl) in SONG_COLUMNS {
         add_column_if_missing(conn, "songs", column, decl);
+    }
+    for (column, decl) in HISTORY_COLUMNS {
+        add_column_if_missing(conn, "history", column, decl);
     }
     let _ = conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_songs_metadata_status

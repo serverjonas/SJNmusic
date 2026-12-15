@@ -428,6 +428,23 @@ pub struct QueueSnapshot {
     #[serde(default)]
     pub current: Option<Song>,
     pub repeat: String,
+    #[serde(default = "default_mode")]
+    pub mode: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SmartStatus {
+    pub active: bool,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub current: Option<Song>,
+    #[serde(default)]
+    pub queue: Vec<Song>,
+    #[serde(default)]
+    pub queue_size: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -447,10 +464,16 @@ pub struct NowPlaying {
     #[serde(default = "default_volume")]
     pub volume: f32,
     pub repeat: String,
+    #[serde(default = "default_mode")]
+    pub mode: String,
 }
 
 fn default_volume() -> f32 {
     1.0
+}
+
+fn default_mode() -> String {
+    "normal".to_string()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -809,6 +832,18 @@ impl DaemonClient {
 
     pub fn repeat_mode(&self) -> Result<RepeatResponse, DaemonError> {
         self.get("/repeat")
+    }
+
+    pub fn smart_status(&self) -> Result<SmartStatus, DaemonError> {
+        self.get("/smart")
+    }
+
+    pub fn start_smart(&self) -> Result<SmartStatus, DaemonError> {
+        self.post_json("/smart", &serde_json::json!({}))
+    }
+
+    pub fn stop_smart(&self) -> Result<SmartStatus, DaemonError> {
+        self.post_json("/smart/stop", &serde_json::json!({}))
     }
 
     // ----------------------------------------------------------------

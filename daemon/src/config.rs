@@ -209,6 +209,62 @@ pub enum MultiMatchPolicy {
     Best,
 }
 
+/// Adaptive Smart playback tuning. Every field has a default so older
+/// config files keep working unchanged. Weights are deliberately kept in
+/// one place instead of being scattered through the recommendation code.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SmartConfig {
+    /// Number of upcoming tracks Smart keeps in the rolling queue.
+    pub queue_size: usize,
+    /// Number of recently played tracks Smart tries not to repeat.
+    pub recent_window: usize,
+    /// Multiplier applied to listening events from the active Smart session.
+    /// This is what makes Smart adapt quickly to the current mood.
+    pub session_weight: f64,
+    /// Utility added when a track is listened to completely.
+    pub complete_bonus: f64,
+    /// Utility subtracted when a track is skipped at position 0.
+    pub skip_penalty: f64,
+    /// Curve for the skip penalty: penalty * (1 - fraction) ^ skip_curve.
+    /// Larger values make late skips much less negative.
+    pub skip_curve: f64,
+    /// Bonus per log-scaled total play count (repeated listening).
+    pub repeat_bonus: f64,
+    /// Bonus for a track that has not been played for recency_days.
+    pub recency_bonus: f64,
+    /// Days without play needed for the full recency bonus.
+    pub recency_days: f64,
+    /// Bonus for tracks that have never been played (exploration).
+    pub new_track_bonus: f64,
+    /// Half-life in days for decaying older historical listening events.
+    pub history_half_life_days: f64,
+    /// Constant added to every candidate weight so the selector explores.
+    pub exploration: f64,
+    /// Softmax temperature; lower values make score differences stronger.
+    pub temperature: f64,
+}
+
+impl Default for SmartConfig {
+    fn default() -> Self {
+        Self {
+            queue_size: 5,
+            recent_window: 20,
+            session_weight: 8.0,
+            complete_bonus: 1.0,
+            skip_penalty: 1.0,
+            skip_curve: 1.5,
+            repeat_bonus: 0.15,
+            recency_bonus: 0.3,
+            recency_days: 14.0,
+            new_track_bonus: 0.4,
+            history_half_life_days: 30.0,
+            exploration: 0.25,
+            temperature: 2.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
     #[serde(default)]
@@ -223,6 +279,8 @@ pub struct Config {
     pub download: DownloadConfig,
     #[serde(default)]
     pub metadata: MetadataConfig,
+    #[serde(default)]
+    pub smart: SmartConfig,
     /// When `true`, the daemon requires `Authorization: Bearer <token>`
     /// for any request whose peer is NOT a loopback address. The matching
     /// `auth_token` is auto-generated at startup if it is still empty

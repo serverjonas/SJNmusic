@@ -101,6 +101,25 @@ def build_parser() -> argparse.ArgumentParser:
         "play-all",
         help="shuffle the entire library into the queue and start playing",
     )
+    smart_p = sub.add_parser(
+        "smart",
+        help="activate adaptive Smart playback and show current track + upcoming queue",
+    )
+    smart_p.add_argument(
+        "--watch",
+        action="store_true",
+        help="refresh the current track and queue live until Ctrl-C",
+    )
+    smart_p.add_argument(
+        "--interval",
+        type=float,
+        default=1.0,
+        help="seconds between refreshes in --watch mode (default 1.0)",
+    )
+    sub.add_parser(
+        "smart-status", help="show Smart mode status, current track and upcoming queue"
+    )
+    sub.add_parser("smart-stop", help="stop Smart mode (keeps the current queue)")
     sub.add_parser("songs", help="list all known songs")
     sub.add_parser("playlists", help="list all playlists")
     sub.add_parser("downloads", help="list recent yt-dlp download jobs")
@@ -719,6 +738,45 @@ def do_scan(args, host, port, force):
         time.sleep(0.5)
 
 
+def print_smart(obj):
+    active = obj.get("active", False)
+    session = obj.get("session_id")
+    label = "active" if active else "inactive"
+    suffix = f" (session {session})" if session else ""
+    print(f"Smart mode: {label}{suffix}")
+    queue = obj.get("queue") or []
+    size = obj.get("queue_size", 5)
+    print(f"Upcoming queue ({len(queue)}/{size}):")
+    for i, s in enumerate(queue, 1):
+        print(f"  {i}. [{s.get('id', '-')}] {s.get('name', '?')}")
+    cur = obj.get("current")
+    if cur:
+        print(f"now playing: [{cur.get('id', '-')}] {cur.get('name', '?')}")
+    else:
+        print("now playing: (idle)")
+
+
+def do_smart_watch(args, host, port, initial_payload, interval):
+    """Print Smart state and refresh immediately whenever it changes."""
+    print_smart(try_parse(initial_payload) or {})
+    last = initial_payload
+    try:
+        while True:
+            time.sleep(max(0.1, interval))
+            status, payload = request(args, host, port, "GET", "/smart")
+            if status != 200:
+                print_response(args, status, payload)
+                return
+            if payload != last:
+                if sys.stdout.isatty():
+                    sys.stdout.write("\033[2J\033[H")
+                    sys.stdout.flush()
+                print_smart(try_parse(payload) or {})
+                last = payload
+    except KeyboardInterrupt:
+        return
+
+
 def print_response_args(args, status, payload):
     """Helper for subroutes that already pre-formatted a payload."""
     print_response(args, status, payload)
@@ -746,13 +804,23 @@ def print_response(args, status, payload):
         name = cur.get("name") or "(idle)"
         elapsed = fmt_secs(obj.get("elapsed_secs"))
         total = fmt_secs(obj.get("duration_secs"))
+        mode = obj.get("mode") or "normal"
         print(
             f"[{cur.get('id', '-')}] {name}  {elapsed}/{total}  "
             f"q={obj.get('queue_len', 0)}  "
             f"vol={obj.get('volume', 0):.2f}  "
             f"paused={obj.get('paused', False)}  "
-            f"repeat={obj.get('repeat', 'off')}"
+            f"repeat={obj.get('repeat', 'off')}  "
+            f"mode={mode}"
         )
+        return
+    if (
+        isinstance(obj, dict)
+        and "active" in obj
+        and "queue" in obj
+        and "queue_size" in obj
+    ):
+        print_smart(obj)
         return
     if isinstance(obj, dict) and "history" in obj:
         for h in obj["history"]:
@@ -788,7 +856,8 @@ def print_response(args, status, payload):
         return
     if isinstance(obj, dict) and "queue" in obj and "current" in obj:
         repeat = obj.get("repeat", "off")
-        print(f"queue (repeat={repeat}):")
+        mode = obj.get("mode", "normal")
+        print(f"queue (repeat={repeat}, mode={mode}):")
         for i, s in enumerate(obj.get("queue", []), 1):
             # Positions are 1-based and match q-rm / q-jump / q-reorder.
             print(f"  {i}. [{s['id']}] {s['name']}")
@@ -965,6 +1034,15 @@ def main(argv=None):
         status, payload = request(args, host, port, "POST", "/queue/clear")
     elif args.cmd == "play-all":
         status, payload = request(args, host, port, "POST", "/play/all", body={})
+    elif args.cmd == "smart":
+        status, payload = request(args, host, port, "POST", "/smart", body={})
+        if args.watch and not args.json and status == 200:
+            do_smart_watch(args, host, port, payload, args.interval)
+            return
+    elif args.cmd == "smart-status":
+        status, payload = request(args, host, port, "GET", "/smart")
+    elif args.cmd == "smart-stop":
+        status, payload = request(args, host, port, "POST", "/smart/stop", body={})
     elif args.cmd == "songs":
         status, payload = request(args, host, port, "GET", "/songs")
     elif args.cmd == "downloads":
