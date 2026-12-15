@@ -1,0 +1,10 @@
+{
+  "domain": "sjnmusic",
+  "name": "SJNmusic",
+  "version": "0.1.0",
+  "config_flow": true,
+  "documentation": "https://github.com/Serverjonas/SJNMusic",
+  "issue_tracker": "https://github.com/Serverjonas/SJNMusic/issues",
+  "requirements": [],
+  "codeowners": []
+}

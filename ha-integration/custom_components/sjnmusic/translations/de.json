@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "token": "Bearer Token (optional)"
+        },
+        "description": "Gib die Adresse des SJNmusic-Daemons an.",
+        "title": "SJNmusic einrichten"
+      }
+    },
+    "error": {
+      "cannot_connect": "Verbindung zum Daemon nicht möglich",
+      "unknown": "Unbekannter Fehler"
+    },
+    "abort": {
+      "already_configured": "Bereits konfiguriert"
+    }
+  },
+  "entity": {
+    "media_player": {
+      "state": {
+        "playing": "Wird gespielt",
+        "paused": "Pausiert",
+        "idle": "Leerlauf",
+        "off": "Aus"
+      }
+    }
+  },
+  "services": {}
+}
