@@ -1,4 +1,5 @@
 import logging
+from datetime import timedelta
 from typing import Any
 
 from homeassistant.components.media_player import (
@@ -60,7 +61,7 @@ async def async_setup_entry(
         _LOGGER,
         name=DOMAIN,
         update_method=async_update_data,
-        update_interval=5,
+        update_interval=timedelta(seconds=5),
     )
 
     await coordinator.async_config_entry_first_refresh()
