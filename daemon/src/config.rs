@@ -321,19 +321,23 @@ impl Config {
     }
 
     /// Load configuration from the TOML file. If the file does not exist, create
-    /// it with sensible defaults so the daemon can be configured on first run.
+    /// it with sensible defaults (plus comments explaining every field) so the
+    /// daemon can be configured on first run.
     pub fn load() -> Self {
         let path = config_path();
 
         if !std::path::Path::new(&path).exists() {
             warn!("Config not found at {path}, creating default config");
             let cfg = Config::default();
-            if let Ok(s) = toml::to_string_pretty(&cfg) {
-                if let Err(e) = fs::write(&path, s) {
-                    warn!("Failed to write default config: {e}");
-                } else {
-                    info!("Wrote default config to {path}");
+            if let Some(parent) = std::path::Path::new(&path).parent() {
+                if let Err(e) = fs::create_dir_all(parent) {
+                    warn!("Failed to create config dir {parent:?}: {e}");
                 }
+            }
+            if let Err(e) = fs::write(&path, default_config_template()) {
+                warn!("Failed to write default config: {e}");
+            } else {
+                info!("Wrote default config to {path}");
             }
             return cfg;
         }
@@ -355,4 +359,96 @@ impl Config {
             }
         }
     }
+}
+
+/// Full commented default config written on first start. Lists every field
+/// the daemon understands with its default value.
+fn default_config_template() -> String {
+    r#"# sjnmusicd configuration
+# Created automatically on first start. Delete or edit it freely.
+
+# Require `Authorization: Bearer <token>` for requests from non-loopback peers.
+auth_enabled = false
+# Bearer token. Auto-generated at startup when empty and auth_enabled = true.
+auth_token = ""
+
+[server]
+# Bind host. "127.0.0.1" = local only, "0.0.0.0" = expose on the network.
+host = "127.0.0.1"
+# HTTP port.
+port = 14567
+
+[logging]
+# Log filter: trace, debug, info, warn, error.
+level = "info"
+
+[library]
+# Directory where downloaded songs live. Default: ~/.sjn/music/songs.
+# Uncomment to use a custom directory (absolute or relative to $HOME).
+# music_dir = "/path/to/music"
+# Maximum songs in the playback queue. 0 = unlimited.
+max_queue_size = 0
+# Repeat mode on daemon start: "off", "one" or "all".
+default_repeat = "off"
+
+[search]
+# Jaro-Winkler score in [0.0, 1.0] below which fuzzy matches are rejected.
+fuzzy_threshold = 0.65
+
+[download]
+# Default number of yt-dlp search candidates shown before a download.
+search_count = 3
+
+[metadata]
+# Automatically recognize songs after import/download.
+auto_recognize = true
+# Write recognized metadata back into the audio file's tags.
+write_tags = true
+# AcoustID client API key (https://acoustid.org/new-application).
+# Empty = recognition disabled.
+acoustid_api_key = ""
+# Minimum AcoustID score in [0, 1] accepted for automatic matching.
+min_confidence = 0.7
+# On several equally good candidates: "skip" (keep existing data) or "best".
+multi_match_policy = "skip"
+# Enrich AcoustID hits with MusicBrainz recording data.
+use_musicbrainz = true
+# HTTP User-Agent (MusicBrainz requires a meaningful one).
+user_agent = "sjnmusicd/0.1 (https://github.com/sjnmusic)"
+# MusicBrainz API endpoint.
+musicbrainz_endpoint = "https://musicbrainz.org/ws/2/"
+# AcoustID API endpoint.
+acoustid_endpoint = "https://api.acoustid.org/v2/lookup"
+# Days HTTP lookup results are cached. 0 = no cache reads.
+cache_days = 30
+
+[smart]
+# Upcoming tracks Smart keeps in the rolling queue.
+queue_size = 5
+# Recently played tracks Smart tries not to repeat.
+recent_window = 20
+# Multiplier for listening events in the active Smart session.
+session_weight = 8.0
+# Utility added when a track is listened to completely.
+complete_bonus = 1.0
+# Utility subtracted when a track is skipped at position 0.
+skip_penalty = 1.0
+# Curve for the skip penalty: penalty * (1 - fraction) ^ skip_curve.
+skip_curve = 1.5
+# Bonus per log-scaled total play count.
+repeat_bonus = 0.15
+# Bonus for a track not played for recency_days.
+recency_bonus = 0.3
+# Days without play needed for the full recency bonus.
+recency_days = 14.0
+# Bonus for tracks that have never been played (exploration).
+new_track_bonus = 0.4
+# Half-life in days for decaying older listening events.
+history_half_life_days = 30.0
+# Constant added to every candidate weight so the selector explores.
+exploration = 0.25
+# Softmax temperature; lower = stronger score differences.
+temperature = 2.0
+"#
+    .to_string()
 }

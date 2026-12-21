@@ -3001,6 +3001,39 @@ pub fn init_async(state: &Arc<Mutex<DaemonState>>, name: String, source: String)
     job_id
 }
 
+/// Re-queue a failed download job with the same name and source. Returns
+/// the new job id. Only jobs in the `failed` state can be retried so an
+/// in-flight or finished job is never duplicated by accident.
+pub fn retry_download(
+    state: &Arc<Mutex<DaemonState>>,
+    job_id: i64,
+) -> Result<i64, String> {
+    let (name, source) = {
+        let guard = state
+            .lock()
+            .map_err(|_| "internal state error".to_string())?;
+        let jobs = guard
+            .download_jobs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let job = jobs
+            .get(&job_id)
+            .ok_or_else(|| format!("download job not found: {job_id}"))?;
+        if job.status != "failed" {
+            return Err(format!(
+                "download job {job_id} is not failed (status: {})",
+                job.status
+            ));
+        }
+        let source = job
+            .source
+            .clone()
+            .unwrap_or_else(|| format!("ytsearch1:{}", job.name));
+        (job.name.clone(), source)
+    };
+    Ok(init_async(state, name, source))
+}
+
 /// Spawn one worker per name. Returns the assigned ids in the same order.
 pub fn init_batch(state: &Arc<Mutex<DaemonState>>, names: Vec<String>) -> Vec<i64> {
     names

@@ -141,6 +141,10 @@ def build_parser() -> argparse.ArgumentParser:
     rate_p.add_argument("stars", type=int, help="rating from 0 to 5")
     sub.add_parser("playlists", help="list all playlists")
     sub.add_parser("downloads", help="list recent yt-dlp download jobs")
+    retry_p = sub.add_parser(
+        "retry", help="restart a failed download job by id (see 'downloads')"
+    )
+    retry_p.add_argument("job_id", type=int, help="id of the failed download job")
     sub.add_parser("history", help="show recently played songs")
     sub.add_parser("stats", help="aggregate stats from history")
     sub.add_parser("help", help="list HTTP endpoints")
@@ -1227,6 +1231,11 @@ def main(argv=None):
             return
     elif args.cmd == "downloads":
         status, payload = request(args, host, port, "GET", "/downloads")
+    elif args.cmd == "retry":
+        status, payload = request(
+            args, host, port, "POST", "/downloads/retry",
+            body={"id": args.job_id},
+        )
     elif args.cmd == "history":
         status, payload = request(args, host, port, "GET", "/history")
     elif args.cmd == "stats":

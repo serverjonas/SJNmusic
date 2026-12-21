@@ -9,7 +9,9 @@ use crate::auth;
 use crate::config::MetadataConfig;
 use crate::metadata;
 use crate::scan;
-use crate::state::{init_async, init_batch, DaemonState, RepeatMode, SmartPlaylistRules};
+use crate::state::{
+    init_async, init_batch, retry_download, DaemonState, RepeatMode, SmartPlaylistRules,
+};
 use crate::youtube::{pick_best, rank_query, AUTO_PICK_MARGIN};
 
 #[derive(Serialize)]
@@ -268,6 +270,7 @@ fn handle(
                 "GET  /queue",
                 "GET  /now-playing",
                 "GET  /downloads",
+                "POST /downloads/retry {id} (re-queue a failed download job)",
                 "GET  /history?limit=N",
                 "GET  /stats",
                 "GET  /repeat",
@@ -680,6 +683,32 @@ fn handle(
         Route::Downloads => json_response(200, &serde_json::json!({
             "downloads": state.list_downloads(),
         })),
+
+        Route::DownloadRetry => {
+            let job_id = parse_body(&body_text)
+                .ok()
+                .and_then(|v| v.get("id").and_then(|x| x.as_i64()));
+            match job_id {
+                Some(id) => {
+                    // Re-queueing re-locks the state to register the new job,
+                    // so release the outer guard first (same reason as
+                    // `/init`).
+                    drop(state);
+                    match retry_download(&arc_for_async, id) {
+                        Ok(new_id) => json_response(
+                            202,
+                            &serde_json::json!({
+                                "job_id": new_id,
+                                "status": "queued",
+                                "retried_from": id,
+                            }),
+                        ),
+                        Err(e) => error_response(e),
+                    }
+                }
+                None => error_response("missing 'id' in body"),
+            }
+        }
 
         Route::History => {
             let limit: usize = query_params
@@ -1174,6 +1203,7 @@ enum Route {
     Queue,
     NowPlaying,
     Downloads,
+    DownloadRetry,
     History,
     Stats,
     SmartGet,
@@ -1256,6 +1286,7 @@ fn route_for(method: &Method, path: &str) -> Route {
         (Method::Get, "/queue") => Route::Queue,
         (Method::Get, "/now-playing") => Route::NowPlaying,
         (Method::Get, "/downloads") => Route::Downloads,
+        (Method::Post, "/downloads/retry") => Route::DownloadRetry,
         (Method::Get, "/history") => Route::History,
         (Method::Get, "/stats") => Route::Stats,
         (Method::Get, "/smart") => Route::SmartGet,

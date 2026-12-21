@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::app::SJNMusicApp;
+use crate::state::ToastLevel;
 
 pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
     ui.heading("Downloads");
@@ -29,9 +30,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
     ui.add_space(8.0);
 
     let downloads = app.current_downloads();
+    let mut retry_id: Option<i64> = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         egui::Grid::new("downloads-grid")
-            .num_columns(5)
+            .num_columns(6)
             .spacing([10.0, 6.0])
             .striped(true)
             .min_row_height(20.0)
@@ -41,6 +43,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
                 ui.strong("name");
                 ui.strong("source");
                 ui.strong("error / result");
+                ui.strong("action");
                 ui.end_row();
                 if downloads.is_empty() {
                     ui.label("(no jobs)");
@@ -56,11 +59,37 @@ pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
                             (None, Some(err)) => err.clone(),
                             _ => "-".into(),
                         });
+                        if d.status == "failed" {
+                            if ui
+                                .button("Retry")
+                                .on_hover_text("Start this failed download again")
+                                .clicked()
+                            {
+                                retry_id = Some(d.id);
+                            }
+                        } else {
+                            ui.label("-");
+                        }
                         ui.end_row();
                     }
                 }
             });
     });
+
+    if let Some(id) = retry_id {
+        match app.daemon.retry_download(id) {
+            Ok(resp) => {
+                app.push_toast(
+                    format!("Retry queued: job {}", resp.job_id),
+                    ToastLevel::Info,
+                );
+                if let Ok(dl) = app.daemon.downloads() {
+                    app.set_downloads_override(dl);
+                }
+            }
+            Err(e) => app.push_toast(format!("Retry failed: {e}"), ToastLevel::Error),
+        }
+    }
 }
 
 fn badge(ui: &mut egui::Ui, status: &str) {

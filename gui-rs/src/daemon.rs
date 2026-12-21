@@ -1101,6 +1101,11 @@ impl DaemonClient {
         self.post_json("/init/batch", &serde_json::json!({"songs": songs}))
     }
 
+    /// Re-queue a failed download job. The daemon returns the new job id.
+    pub fn retry_download(&self, id: i64) -> Result<InitResponse, DaemonError> {
+        self.post_json("/downloads/retry", &serde_json::json!({"id": id}))
+    }
+
     /// Add a file that already exists on the daemon's machine to the
     /// library. The daemon copies it into its songs dir and probes the
     /// duration, so this returns the registered `Song`.
