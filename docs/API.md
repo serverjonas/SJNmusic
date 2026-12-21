@@ -121,6 +121,7 @@ The answer has the same shape as `/import`:
 | `POST` | `/add` | Append a matched song to the queue (honours the queue size limit) |
 | `POST` | `/play/all` | Replace the queue with the whole library in random order (stops Smart) |
 | `GET` | `/smart` | Smart mode status, current track, and rolling upcoming queue |
+| `GET` | `/smart/scores` | All songs with their evaluated Smart preference score, highest first |
 | `POST` | `/smart` | Activate Smart playback (starts a new session, builds the 5-track queue) |
 | `POST` | `/smart/stop` | Stop Smart mode cleanly (keeps the learned preferences and queue) |
 | `POST` | `/skip` | Stop the current track (recorded as a skipped listening event) |

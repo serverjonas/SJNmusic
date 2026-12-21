@@ -290,6 +290,7 @@ fn handle(
                 "POST /metadata/sync {song_id|query} (DB -> file tags)",
                 "POST /play/all",
                 "GET  /smart (Smart mode status, current track, upcoming queue)",
+                "GET  /smart/scores (all songs with their evaluated Smart preference score)",
                 "POST /smart (activate adaptive Smart playback)",
                 "POST /smart/stop (deactivate Smart playback)",
                 "POST /skip",
@@ -669,6 +670,10 @@ fn handle(
         },
 
         Route::SmartStop => json_response(200, &state.stop_smart()),
+
+        Route::SmartScores => json_response(200, &serde_json::json!({
+            "songs": state.smart_scores(),
+        })),
 
         Route::NowPlaying => json_response_now_playing(&state),
 
@@ -1174,6 +1179,7 @@ enum Route {
     SmartGet,
     SmartStart,
     SmartStop,
+    SmartScores,
     Play,
     Add,
     Del,
@@ -1255,6 +1261,7 @@ fn route_for(method: &Method, path: &str) -> Route {
         (Method::Get, "/smart") => Route::SmartGet,
         (Method::Post, "/smart") => Route::SmartStart,
         (Method::Post, "/smart/stop") => Route::SmartStop,
+        (Method::Get, "/smart/scores") => Route::SmartScores,
         (Method::Post, "/add") => Route::Add,
         (Method::Post, "/del") => Route::Del,
         (Method::Post, "/init") => Route::InitAsync,

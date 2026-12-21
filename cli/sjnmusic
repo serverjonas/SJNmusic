@@ -120,6 +120,10 @@ def build_parser() -> argparse.ArgumentParser:
         "smart-status", help="show Smart mode status, current track and upcoming queue"
     )
     sub.add_parser("smart-stop", help="stop Smart mode (keeps the current queue)")
+    sub.add_parser(
+        "smart-scores",
+        help="list all songs with their Smart preference score (most liked first)",
+    )
     songs_p = sub.add_parser("songs", help="list all known songs")
     songs_p.add_argument(
         "--min-rating", type=int, default=None,
@@ -1007,7 +1011,9 @@ def print_response(args, status, payload):
             prefix = ""
             if stars:
                 prefix = "".join("★" if i < int(stars) else "☆" for i in range(5)) + " "
-            print(f"[{s['id']}] {prefix}{s['name']}")
+            score = s.get("score")
+            score_str = f"{score:+.2f}  " if isinstance(score, (int, float)) else ""
+            print(f"[{s['id']}] {score_str}{prefix}{s['name']}")
         return
     if isinstance(obj, list):
         if obj and isinstance(obj[0], dict) and "rules" in obj[0]:
@@ -1169,6 +1175,8 @@ def main(argv=None):
         status, payload = request(args, host, port, "GET", "/smart")
     elif args.cmd == "smart-stop":
         status, payload = request(args, host, port, "POST", "/smart/stop", body={})
+    elif args.cmd == "smart-scores":
+        status, payload = request(args, host, port, "GET", "/smart/scores")
     elif args.cmd == "songs":
         params = {}
         if getattr(args, "min_rating", None) is not None:

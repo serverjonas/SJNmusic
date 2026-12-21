@@ -81,6 +81,7 @@ cli/sjnmusic smart            # activate and print current + upcoming queue
 cli/sjnmusic smart --watch    # keep the display refreshed live
 cli/sjnmusic smart-status     # show Smart status without changing mode
 cli/sjnmusic smart-stop       # leave Smart mode (keeps current queue)
+cli/sjnmusic smart-scores     # all songs with their evaluated Smart score (most liked first)
 ```
 
 `smart` is also available as a button in the GUI now-playing footer and in

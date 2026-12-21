@@ -930,6 +930,40 @@ impl DaemonState {
         }
     }
 
+    /// Every song with its evaluated Smart preference score (how much Smart
+    /// likes it), highest first. Uses the same score Smart playback uses to
+    /// weight tracks, so this is the already-evaluated result rather than raw
+    /// play/skip counts.
+    pub fn smart_scores(&self) -> Vec<SongScore> {
+        let now = unix_secs();
+        let mut rows: Vec<SongScore> = self
+            .all_songs()
+            .into_iter()
+            .map(|s| {
+                let st = self.smart.stats.get(&s.id);
+                SongScore {
+                    score: self.smart.score(s.id, now),
+                    id: s.id,
+                    name: s.name,
+                    artist: s.artist,
+                    album: s.album,
+                    rating: s.rating,
+                    plays: st.map(|x| x.plays).unwrap_or(0),
+                    completed_plays: st.map(|x| x.completed_plays).unwrap_or(0),
+                    skips: st.map(|x| x.skips).unwrap_or(0),
+                    last_played_at: st.and_then(|x| x.last_played_at),
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        rows
+    }
+
     pub fn smart_status(&self) -> SmartStatus {
         SmartStatus {
             active: self.smart.active,
@@ -2714,6 +2748,20 @@ impl DaemonState {
         info!("Playing smart playlist {name} ({} songs)", pl.songs.len());
         Ok(pl)
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SongScore {
+    pub id: i64,
+    pub name: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub rating: Option<i64>,
+    pub score: f64,
+    pub plays: u64,
+    pub completed_plays: u64,
+    pub skips: u64,
+    pub last_played_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
