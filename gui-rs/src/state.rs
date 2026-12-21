@@ -102,6 +102,7 @@ pub enum ToastLevel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Library,
+    Albums,
     Queue,
     Playlists,
     Playlist(String),
@@ -116,6 +117,7 @@ impl Route {
     pub fn label(&self) -> &'static str {
         match self {
             Route::Library => "Library",
+            Route::Albums => "Albums",
             Route::Queue => "Queue",
             Route::Playlists => "Playlists",
             Route::Playlist(_) => "Playlist",
@@ -139,6 +141,7 @@ impl Route {
             other => {
                 let s = match other {
                     Route::Library => "library",
+                    Route::Albums => "albums",
                     Route::Queue => "queue",
                     Route::Playlists => "playlists",
                     Route::SearchDownload => "search",

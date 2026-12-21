@@ -378,6 +378,22 @@ pub struct Playlist {
     pub songs: Vec<Song>,
 }
 
+/// One album from `GET /albums`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Album {
+    pub name: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub year: Option<i64>,
+    #[serde(default)]
+    pub song_count: usize,
+    #[serde(default)]
+    pub cover_song_id: i64,
+    #[serde(default)]
+    pub songs: Vec<Song>,
+}
+
 /// `GET /playlists/{name}/add`/`reorder`/`duplicate`/`get` ack.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlaylistWithAdded {
@@ -802,6 +818,20 @@ impl DaemonClient {
 
     pub fn playlists(&self) -> Result<Vec<Playlist>, DaemonError> {
         self.get("/playlists")
+    }
+
+    pub fn albums(&self) -> Result<Vec<Album>, DaemonError> {
+        Ok(self
+            .get::<serde_json::Value>("/albums")?
+            .get("albums")
+            .cloned()
+            .and_then(|v| serde_json::from_value::<Vec<Album>>(v).ok())
+            .unwrap_or_default())
+    }
+
+    /// URL the image fetcher can download cover art from.
+    pub fn cover_url(&self, song_id: i64) -> String {
+        format!("{}/songs/{}/cover", self.base_str(), song_id)
     }
 
     pub fn get_playlist(&self, name: &str) -> Result<Playlist, DaemonError> {

@@ -467,6 +467,55 @@ pub fn apply_file_tags(conn: &Connection, song_id: i64, path: &str) -> Result<us
 }
 
 // ---------------------------------------------------------------------
+// Cover art
+// ---------------------------------------------------------------------
+
+/// Read embedded cover art from an audio file, with a fallback to common
+/// sidecar images (`cover.jpg`, `cover.png`, `folder.jpg`) in the same
+/// folder. Returns `(bytes, content_type)`; `None` when no image exists.
+pub fn read_cover_art(path: &str) -> Option<(Vec<u8>, String)> {
+    use lofty::file::TaggedFileExt;
+    if let Ok(tagged) = lofty::read_from_path(path) {
+        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            if let Some(pic) = tag.pictures().first() {
+                let data = pic.data();
+                if !data.is_empty() {
+                    return Some((data.to_vec(), detect_image_mime(data).to_string()));
+                }
+            }
+        }
+    }
+    if let Some(dir) = std::path::Path::new(path).parent() {
+        for name in ["cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png"] {
+            let candidate = dir.join(name);
+            if let Ok(bytes) = std::fs::read(&candidate) {
+                if !bytes.is_empty() {
+                    let mime = detect_image_mime(&bytes).to_string();
+                    return Some((bytes, mime));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Sniff the image type from the first bytes. Purely a content-type helper
+/// for the HTTP response; the bytes are passed through unchanged.
+fn detect_image_mime(data: &[u8]) -> &'static str {
+    if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if data.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else if data.starts_with(b"GIF8") {
+        "image/gif"
+    } else if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+// ---------------------------------------------------------------------
 // Chromaprint fingerprint
 // ---------------------------------------------------------------------
 

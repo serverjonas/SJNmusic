@@ -130,6 +130,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="sort key: name, rating, artist, album, year, duration",
     )
     sub.add_parser("favorites", help="list favorite songs (4+ stars)")
+    sub.add_parser("albums", help="list the library grouped into albums")
+    cover_p = add_search_fields(sub.add_parser("cover", help="save a song's cover art to a file"))
+    cover_p.add_argument("-o", "--output", default=None, help="output image path")
     rate_p = add_search_fields(sub.add_parser("rate", help="rate a song (0 clears, 1-5 stars)"))
     rate_p.add_argument("stars", type=int, help="rating from 0 to 5")
     sub.add_parser("playlists", help="list all playlists")
@@ -395,6 +398,26 @@ class ProgressReader:
             )
             sys.stderr.flush()
         return chunk
+
+
+def fetch_bytes(args, host, port, route):
+    """GET raw (non-JSON) bytes, e.g. cover art, with the same auth rules
+    as `request`. Returns `(status, bytes, content_type)`."""
+    url = f"http://{host}:{port}{route}"
+    headers = {}
+    explicit = getattr(args, "token", None) or ""
+    token = explicit or (fetch_token(host, port) if is_local(host) else None)
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url=url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, resp.read(), resp.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), ""
+    except urllib.error.URLError as e:
+        print(f"error: cannot reach daemon at {url}: {e.reason}", file=sys.stderr)
+        sys.exit(2)
 
 
 def upload_file(args, host, port, path):
@@ -905,6 +928,14 @@ def print_response(args, status, payload):
     if isinstance(obj, dict) and "queued" in obj:
         print(f"queued {obj['queued']} song(s) in random order")
         return
+    if isinstance(obj, dict) and "albums" in obj:
+        for a in obj["albums"]:
+            year = f" ({a['year']})" if a.get("year") else ""
+            print(
+                f"{a.get('artist', '?')} - {a.get('name', '?')}{year}  "
+                f"[{a.get('song_count', 0)} songs]"
+            )
+        return
     if isinstance(obj, dict) and "songs" in obj:
         for s in obj["songs"]:
             stars = s.get("rating")
@@ -1070,6 +1101,29 @@ def main(argv=None):
             args, host, port, "GET", "/songs",
             query={"min_rating": 4, "sort": "rating"},
         )
+    elif args.cmd == "albums":
+        status, payload = request(args, host, port, "GET", "/albums")
+    elif args.cmd == "cover":
+        if not q:
+            print("error: 'cover' requires a song query", file=sys.stderr)
+            sys.exit(2)
+        st, pl = request(args, host, port, "GET", "/search", query={"q": q})
+        song = try_parse(pl) or {}
+        if st != 200:
+            print(f"error: {song.get('error') or pl.strip()}", file=sys.stderr)
+            sys.exit(1)
+        sid = song.get("id")
+        st, data, ctype = fetch_bytes(args, host, port, f"/songs/{sid}/cover")
+        if st != 200:
+            err = try_parse(data.decode("utf-8", errors="replace")) or {}
+            print(f"error: {err.get('error') or f'HTTP {st}'}", file=sys.stderr)
+            sys.exit(1)
+        ext = "png" if "png" in ctype else "jpg"
+        out = args.output or f"cover-{sid}.{ext}"
+        with open(out, "wb") as fh:
+            fh.write(data)
+        print(f"wrote cover for [{sid}] {song.get('name', '?')} to {out} ({len(data)} bytes)")
+        return
     elif args.cmd == "rate":
         if not q:
             print("error: 'rate' requires a song query", file=sys.stderr)

@@ -33,6 +33,18 @@ fn error_response(msg: impl Into<String>) -> Response<std::io::Cursor<Vec<u8>>> 
     json_response(400, &ApiError { error: msg.into() })
 }
 
+fn binary_response(
+    status: u16,
+    content_type: &str,
+    bytes: Vec<u8>,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_data(bytes)
+        .with_status_code(StatusCode(status))
+        .with_header(
+            Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()).unwrap(),
+        )
+}
+
 fn parse_body(body: &str) -> serde_json::Result<serde_json::Value> {
     if body.trim().is_empty() {
         Ok(serde_json::Value::Null)
@@ -244,6 +256,8 @@ fn handle(
                 "POST /auth/pair (localhost-only; pairing-style token endpoint, currently returns the same token as /auth/token)",
                 "GET  /songs?q=&min_rating=&sort= (sort: name|rating|artist|album|year|duration)",
                 "GET  /songs/{id} (full metadata + original source)",
+                "GET  /songs/{id}/cover (embedded cover art or cover.jpg/folder.jpg; image bytes)",
+                "GET  /albums (library grouped into albums with songs)",
                 "POST /songs/{id}/rating {rating: 0..5} (0 clears the rating)",
                 "POST /rate {song_id|query, rating: 0..5}",
                 "GET  /search?q=... (best match) or POST /search {query}",
@@ -393,6 +407,32 @@ fn handle(
             json_response(200, &serde_json::json!({
                 "songs": state.list_songs_filtered(q, min_rating, sort),
             }))
+        }
+
+        Route::Albums => json_response(200, &serde_json::json!({
+            "albums": state.group_albums(),
+        })),
+
+        Route::SongCover(id) => {
+            let path = state.song_by_id(id).map(|s| s.path);
+            drop(state);
+            match path {
+                Some(p) => match metadata::read_cover_art(&p) {
+                    Some((bytes, mime)) => binary_response(200, &mime, bytes),
+                    None => json_response(
+                        404,
+                        &ApiError {
+                            error: format!("no cover art for song {id}"),
+                        },
+                    ),
+                },
+                None => json_response(
+                    404,
+                    &ApiError {
+                        error: format!("song not found: {id}"),
+                    },
+                ),
+            }
         }
 
         Route::SongRating(id) => match rating_from_body(&body_text) {
@@ -1030,6 +1070,8 @@ enum Route {
     AuthPair,
     Songs,
     SongDetail(i64),
+    SongCover(i64),
+    Albums,
     SongRating(i64),
     Rate,
     MetadataStatus,
@@ -1102,6 +1144,11 @@ fn route_for(method: &Method, path: &str) -> Route {
             .map(Route::SongDetail)
             .unwrap_or(Route::NotFound),
         (Method::Post, "/rate") => Route::Rate,
+        (Method::Get, "/albums") => Route::Albums,
+        (Method::Get, path) if path.starts_with("/songs/") && path.ends_with("/cover") => {
+            let rest = &path["/songs/".len()..path.len() - "/cover".len()];
+            rest.parse::<i64>().map(Route::SongCover).unwrap_or(Route::NotFound)
+        }
         (Method::Get, "/metadata/status") => Route::MetadataStatus,
         (Method::Get, "/metadata/settings") => Route::MetadataSettingsGet,
         (Method::Post, "/metadata/settings") => Route::MetadataSettingsSet,

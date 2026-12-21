@@ -18,7 +18,7 @@ use eframe::egui;
 use eframe::egui::TextureHandle;
 
 use crate::daemon::{
-    DaemonClient, DownloadJob, HistoryEntry, MetadataSettings, MetadataStatus, NowPlaying,
+    Album, DaemonClient, DownloadJob, HistoryEntry, MetadataSettings, MetadataStatus, NowPlaying,
     Playlist, QueueSnapshot, RankedCandidate, ScanStatus, ServiceTestResult, Song, Stats,
 };
 use crate::state::{AppState, Route, Theme, TickMessage, Toast, ToastLevel};
@@ -51,6 +51,9 @@ pub struct SJNMusicApp {
 
     // thumbnail cache
     pub thumb_cache: HashMap<String, TextureHandle>,
+    /// URLs whose fetch failed (e.g. 404 for a song without cover art), so
+    /// the UI does not retry them on every frame.
+    pub thumb_failed: HashSet<String>,
 
     // ---- background-worker result slots --------------------------------
     // Each slot is the destination workers write into. The UI drains
@@ -76,6 +79,11 @@ pub struct SJNMusicApp {
 
     pub playlists_data: Vec<Playlist>,
     pub playlists_loading: bool,
+
+    // ---- Albums / cover art --------------------------------------------
+    pub albums_data: Vec<Album>,
+    pub albums_loaded: bool,
+    pub selected_album: Option<String>,
 
     pub playlist_data: HashMap<String, Playlist>,
     pub playlist_loading: HashMap<String, bool>,
@@ -185,6 +193,7 @@ impl SJNMusicApp {
             applied_theme_at_least_once: true,
 
             thumb_cache: HashMap::new(),
+            thumb_failed: HashSet::new(),
 
             // Background result slots.
             library_results_bus: Arc::new(std::sync::Mutex::new(None)),
@@ -205,6 +214,9 @@ impl SJNMusicApp {
 
             playlists_data: Vec::new(),
             playlists_loading: false,
+            albums_data: Vec::new(),
+            albums_loaded: false,
+            selected_album: None,
 
             playlist_data: HashMap::new(),
             playlist_loading: HashMap::new(),
@@ -313,11 +325,10 @@ impl SJNMusicApp {
                     let texture = ctx.load_texture(url.clone(), image, egui::TextureOptions::LINEAR);
                     self.thumb_cache.insert(url, texture);
                 }
-                ImageMessage::Failed { .. } => {
-                    // Failed fetches simply never cache a TextureHandle.
-                    // View code treats a missing cache entry as "still loading
-                    // (or permanently failed)"; we don't surface a toast for
-                    // every image because thumbnails are advisory.
+                ImageMessage::Failed { url, .. } => {
+                    // Remember the failure so views stop retrying it every
+                    // frame; thumbnails are advisory, no toast needed.
+                    self.thumb_failed.insert(url);
                 }
             }
         }
@@ -542,6 +553,7 @@ impl SJNMusicApp {
 
             let items: Vec<(&str, &str, Route)> = vec![
                 ("🎵", "Library", Route::Library),
+                ("💿", "Albums", Route::Albums),
                 ("📜", "Queue", Route::Queue),
                 ("➕", "Playlists", Route::Playlists),
                 ("🔎", "Search + Download", Route::SearchDownload),
@@ -607,10 +619,14 @@ impl SJNMusicApp {
                     } else {
                         status.to_string()
                     };
+                    let current_id = np.current.as_ref().map(|s| s.id);
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new(&title).strong());
                         ui.label(egui::RichText::new(status).small().weak());
                     });
+                    if let Some(id) = current_id {
+                        self.cover_image(ui, id, 48.0);
+                    }
                     if let Some(cur) = np.current.as_ref() {
                         if let Some(new_rating) = crate::fmt::stars_widget(ui, cur.rating) {
                             let daemon = self.daemon.clone();
@@ -768,10 +784,27 @@ impl SJNMusicApp {
     /// (the worker may still be in flight from an earlier call) so we
     /// don't spam fetches across navigation.
     pub fn request_thumb(&mut self, url: &str) {
-        if self.thumb_cache.contains_key(url) {
+        if self.thumb_cache.contains_key(url) || self.thumb_failed.contains(url) {
             return;
         }
         crate::thumbnails::spawn_fetch(url.to_string(), self.image_tx.clone());
+    }
+
+    /// Draw a cover image for a song at a fixed square size, requesting it
+    /// from the daemon on first use.
+    pub fn cover_image(&mut self, ui: &mut egui::Ui, song_id: i64, size: f32) -> egui::Response {
+        let url = self.daemon.cover_url(song_id);
+        self.request_thumb(&url);
+        if let Some(tex) = self.thumb_cache.get(&url) {
+            ui.add(egui::Image::from_texture(tex).fit_to_exact_size(egui::Vec2::splat(size)))
+        } else {
+            ui.allocate_ui(egui::Vec2::splat(size), |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.label(egui::RichText::new("♪").size(size * 0.4));
+                });
+            })
+            .response
+        }
     }
 }
 

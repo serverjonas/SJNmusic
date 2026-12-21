@@ -11,6 +11,7 @@ use crate::app::SJNMusicApp;
 use crate::state::Route;
 
 pub mod library;
+pub mod albums;
 pub mod queue;
 pub mod playlists;
 pub mod playlist;
@@ -27,6 +28,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
     let route = app.route.clone();
     match route {
         Route::Library => library::show(ui, app),
+        Route::Albums => albums::show(ui, app),
         Route::Queue => queue::show(ui, app),
         Route::Playlists => playlists::show(ui, app),
         Route::Playlist(name) => playlist::show(ui, app, &name),

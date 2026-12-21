@@ -270,6 +270,19 @@ pub struct Playlist {
     pub songs: Vec<Song>,
 }
 
+/// One album as returned by `/albums`: songs grouped by album + artist.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Album {
+    pub name: String,
+    pub artist: String,
+    pub year: Option<i64>,
+    pub song_count: usize,
+    /// Song id to request `/songs/{id}/cover` for (the first track of the
+    /// album; its folder may also hold a sidecar cover image).
+    pub cover_song_id: i64,
+    pub songs: Vec<Song>,
+}
+
 /// One file that `/import` could not take, with the reason. Returned next to
 /// the successfully imported songs so a batch never fails as a whole.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -458,6 +471,83 @@ impl DaemonState {
 
     /// Used by `/songs?q=...&min_rating=...&sort=...` to filter without a
     /// separate search round-trip.
+    /// One song by id, or `None` when the id is unknown.
+    pub fn song_by_id(&self, id: i64) -> Option<Song> {
+        let conn = self.lock_conn();
+        conn.query_row(
+            "SELECT * FROM songs WHERE id = ?1",
+            params![id],
+            song_from_row,
+        )
+        .ok()
+    }
+
+    /// Group the whole library into albums (album + album artist). Missing
+    /// tags fall back to "Unknown Album" / "Unknown Artist" so every song
+    /// stays reachable in the album view.
+    pub fn group_albums(&self) -> Vec<Album> {
+        use std::collections::BTreeMap;
+        let songs = self.all_songs();
+        let mut groups: BTreeMap<(String, String), Vec<Song>> = BTreeMap::new();
+        for s in songs {
+            let album = s
+                .album
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .unwrap_or("Unknown Album")
+                .to_string();
+            let artist = s
+                .album_artist
+                .as_deref()
+                .or(s.artist.as_deref())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .unwrap_or("Unknown Artist")
+                .to_string();
+            groups
+                .entry((artist.to_lowercase(), album.to_lowercase()))
+                .or_default()
+                .push(s);
+        }
+        let mut albums: Vec<Album> = groups
+            .into_values()
+            .map(|mut tracks| {
+                tracks.sort_by(|a, b| {
+                    let ka = (a.disc_number.unwrap_or(1), a.track_number.unwrap_or(0));
+                    let kb = (b.disc_number.unwrap_or(1), b.track_number.unwrap_or(0));
+                    ka.cmp(&kb).then_with(|| a.name.cmp(&b.name))
+                });
+                let first = &tracks[0];
+                let name = first
+                    .album
+                    .clone()
+                    .unwrap_or_else(|| "Unknown Album".to_string());
+                let artist = first
+                    .album_artist
+                    .clone()
+                    .or_else(|| first.artist.clone())
+                    .unwrap_or_else(|| "Unknown Artist".to_string());
+                let year = tracks.iter().find_map(|s| s.release_year);
+                Album {
+                    name,
+                    artist,
+                    year,
+                    song_count: tracks.len(),
+                    cover_song_id: first.id,
+                    songs: tracks,
+                }
+            })
+            .collect();
+        albums.sort_by(|a, b| {
+            a.artist
+                .to_lowercase()
+                .cmp(&b.artist.to_lowercase())
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        albums
+    }
+
     pub fn list_songs_filtered(
         &self,
         q: Option<&str>,

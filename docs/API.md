@@ -58,6 +58,8 @@ Authentication is optional and token-based.
 | ------ | ---- | ----------- |
 | `GET` | `/songs?q=&min_rating=&sort=` | All songs. Optional `q` is a SQL `LIKE` substring filter, `min_rating=4` lists favorites, `sort` is `name` (default), `rating`, `artist`, `album`, `year`, or `duration` |
 | `GET` | `/songs/{id}` | One song with full metadata and original source |
+| `GET` | `/songs/{id}/cover` | Cover art image bytes (embedded tag picture, else `cover.jpg`/`cover.png`/`folder.jpg` beside the file). `404` when none exists |
+| `GET` | `/albums` | Library grouped by album + album artist: `{"albums": [Album]}` with `name`, `artist`, `year`, `song_count`, `cover_song_id`, `songs` |
 | `POST` | `/songs/{id}/rating` | Set the star rating. Body `{"rating": 0..5}`; `0` clears it |
 | `POST` | `/rate` | Set the rating by query. Body `{"query": "..."}` or `{"song_id": N}` plus `{"rating": 0..5}` |
 | `POST` | `/import` | Copy local audio files into the library. Body: `{"path": "..."}` or `{"paths": ["...", "..."]}` (also accepts `file` / `files`). Paths are resolved on the daemon host |
