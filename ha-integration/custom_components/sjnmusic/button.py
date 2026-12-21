@@ -22,6 +22,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             SJNMusicPlayPauseButton(api, entry),
+            SJNMusicRewindButton(api, entry),
             SJNMusicSkipButton(api, entry),
             SJNMusicStopButton(api, entry),
             SJNMusicPlayAllButton(api, entry),
@@ -66,6 +67,20 @@ class SJNMusicPlayPauseButton(_BaseButton):
                 await self._api.pause()
         except Exception as err:
             _LOGGER.error("Play/pause failed: %s", err)
+
+
+class SJNMusicRewindButton(_BaseButton):
+    def __init__(self, api: SJNMusicAPI, entry: ConfigEntry) -> None:
+        super().__init__(api, entry, "rewind", "Rewind 10s", "mdi:rewind-10")
+
+    async def async_press(self) -> None:
+        try:
+            now = await self._api.now_playing()
+            elapsed = now.get("elapsed_secs") or 0.0
+            target = max(float(elapsed) - 10.0, 0.0)
+            await self._api.seek(target)
+        except Exception as err:
+            _LOGGER.error("Rewind failed: %s", err)
 
 
 class SJNMusicSkipButton(_BaseButton):

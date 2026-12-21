@@ -80,6 +80,9 @@ class SJNMusicAPI:
     async def skip(self) -> dict:
         return await self._request("POST", "/skip")
 
+    async def seek(self, secs: float) -> dict:
+        return await self._request("POST", "/seek", json={"secs": secs})
+
     async def play_all(self) -> dict:
         return await self._request("POST", "/play/all")
 

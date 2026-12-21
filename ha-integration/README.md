@@ -12,7 +12,7 @@ Diese Integration bindet den [SJNmusic](https://github.com/Serverjonas/SJNMusic)
 | Playlists | `select.sjnmusic_playlist`, `service sjnmusic.play` | Playliste auswählen und abspielen |
 | Repeat | `select.sjnmusic_repeat_mode` | Repeat-Modus umschalten (off/one/all) |
 | Bibliothek | `service sjnmusic.play`, `service sjnmusic.init`, `service sjnmusic.import` | Titel spielen, neu laden, Dateien importieren |
-| Steuerung | `button.sjnmusic_play_pause`, `button.sjnmusic_skip`, `button.sjnmusic_stop`, `button.sjnmusic_play_all` | Ein-Klick-Aktionen |
+| Steuerung | `button.sjnmusic_play_pause`, `button.sjnmusic_rewind`, `button.sjnmusic_skip`, `button.sjnmusic_stop`, `button.sjnmusic_play_all` | Ein-Klick-Aktionen (Rewind springt 10 Sekunden zurück) |
 | Diagnose | `sensor.sjnmusic_now_playing`, `sensor.sjnmusic_volume_level`, `sensor.sjnmusic_repeat_mode` | Aktueller Titel, Lautstärke, Repeat-Modus |
 
 Auf Android/iOS zeigt die HA-App automatisch **Lockscreen-Controls** und das **Quick Settings-Menü**, weil die Integration nativ HA's `media_player` nutzt.
@@ -76,6 +76,7 @@ Es werden automatisch alle Entitäten erstellt:
 - `sensor.sjnmusic_repeat_mode`
 - `sensor.sjnmusic_volume_level`
 - `button.sjnmusic_play_pause`
+- `button.sjnmusic_rewind`
 - `button.sjnmusic_skip`
 - `button.sjnmusic_stop`
 - `button.sjnmusic_play_all`
@@ -162,6 +163,7 @@ Die Integration nutzt folgende Endpunkte deines `sjnmusicd`:
 | Play / Resume | `POST /resume` |
 | Pause | `POST /pause` |
 | Skip | `POST /skip` |
+| Spulen (Rewind) | `POST /seek` |
 | Play All | `POST /play/all` |
 | Lautstärke setzen | `POST /volume` |
 | Repeat setzen | `POST /repeat` |
