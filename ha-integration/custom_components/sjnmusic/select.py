@@ -82,7 +82,7 @@ class SJNMusicRepeatSelect(_BaseSelect):
 
 
 class SJNMusicSongSelect(_BaseSelect):
-    """Pick one song from the library and play it."""
+    """Pick one song from the library and add it to the queue."""
 
     MAX_LABEL_LEN = 230
 
@@ -90,6 +90,7 @@ class SJNMusicSongSelect(_BaseSelect):
         super().__init__(api, entry, "song", "Song", "mdi:music-note")
         self._attr_options: list[str] = []
         self._songs: dict[str, dict[str, Any]] = {}
+        self._last_added: str | None = None
 
     @classmethod
     def _song_label(cls, song: dict[str, Any]) -> str:
@@ -129,27 +130,6 @@ class SJNMusicSongSelect(_BaseSelect):
             self._apply_songs(songs if isinstance(songs, list) else [])
         except Exception as err:
             _LOGGER.warning("Failed to load songs: %s", err)
-            return
-
-        # Mirror the song that is actually playing, so the dropdown shows it
-        # even when playback started elsewhere (smart mode, service, GUI).
-        try:
-            now = await self._api.now_playing()
-            current = now.get("current") if isinstance(now, dict) else None
-            current_id = current.get("id") if isinstance(current, dict) else None
-        except Exception as err:
-            _LOGGER.warning("Failed to load now-playing: %s", err)
-            if self._attr_current_option not in self._songs:
-                self._attr_current_option = None
-            return
-
-        matched: str | None = None
-        if current_id is not None:
-            for label, song in self._songs.items():
-                if song.get("id") == current_id:
-                    matched = label
-                    break
-        self._attr_current_option = matched
 
     async def async_select_option(self, option: str) -> None:
         song = self._songs.get(option)
@@ -161,15 +141,21 @@ class SJNMusicSongSelect(_BaseSelect):
             _LOGGER.warning("SJNmusic song has no name: %s", option)
             return
         try:
-            await self._api.play(name)
-            self._attr_current_option = option
-            self.async_write_ha_state()
+            await self._api.add(name)
         except Exception as err:
-            _LOGGER.error("Play song failed: %s", err)
+            _LOGGER.error("Add song to queue failed: %s", err)
+            return
+        self._last_added = option
+        self._attr_current_option = None
+        self.async_write_ha_state()
 
     @property
     def current_option(self) -> str | None:
         return self._attr_current_option
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"last_added": self._last_added}
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

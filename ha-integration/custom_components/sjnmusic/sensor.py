@@ -22,6 +22,16 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 
+def _song_label(song: dict | None) -> str | None:
+    if not isinstance(song, dict):
+        return None
+    name = str(song.get("name") or "").strip()
+    if not name:
+        return None
+    artist = str(song.get("artist") or "").strip()
+    return f"{artist} – {name}" if artist else name
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -85,6 +95,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             SJNMusicNowPlayingSensor(coordinator, api, entry),
+            SJNMusicPlayingQueueSensor(coordinator, api, entry),
             SJNMusicSmartSensor(coordinator, api, entry),
             SJNMusicQueueLengthSensor(coordinator, api, entry),
             SJNMusicRepeatSensor(coordinator, api, entry),
@@ -155,6 +166,50 @@ class SJNMusicNowPlayingSensor(_BaseSensor):
             "elapsed_secs": data.get("elapsed_secs"),
             "media_content_id": current.get("id"),
             "updated_at": dt_util.utcnow().isoformat(),
+        }
+
+
+class SJNMusicPlayingQueueSensor(_BaseSensor):
+    """Shows the song that is currently playing and the upcoming queue."""
+
+    _attr_entity_category = None
+
+    def __init__(self, coordinator, api, entry):
+        super().__init__(
+            coordinator, api, entry, "playing", "Playing", "mdi:music-note"
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        data = self.data
+        if not data:
+            return None
+        playing = data.get("playing", False)
+        paused = data.get("paused", True)
+        if not playing:
+            return "Idle"
+        if paused:
+            return "Paused"
+        label = _song_label(data.get("current"))
+        return label[:255] if label else "Playing"
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        data = self.data
+        playing = bool(data.get("playing", False))
+        paused = bool(data.get("paused", True))
+        status = "idle" if not playing else ("paused" if paused else "playing")
+        queue = data.get("queue") or []
+        labels = []
+        for song in queue:
+            label = _song_label(song)
+            if label:
+                labels.append(label)
+        return {
+            "status": status,
+            "now_playing": _song_label(data.get("current")) if playing else None,
+            "queue": labels,
+            "queue_length": len(labels),
         }
 
 

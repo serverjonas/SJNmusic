@@ -10,7 +10,8 @@ Diese Integration bindet den [SJNmusic](https://github.com/Serverjonas/SJNMusic)
 | Smart-Modus | `switch.sjnmusic_smart_mode`, `sensor.sjnmusic_smart_mode` | Adaptive Wiedergabe an/aus (Switch zeigt Status), Status anzeigen |
 | Queue | `button.sjnmusic_queue_clear`, `button.sjnmusic_queue_shuffle`, `sensor.sjnmusic_queue_length` | Queue leeren, mischen, Länge anzeigen |
 | Playlists | `select.sjnmusic_playlist`, `service sjnmusic.play` | Playliste auswählen und abspielen |
-| Bibliothek | `select.sjnmusic_song` | Einzelnen Titel aus der Bibliothek auswählen und abspielen |
+| Bibliothek | `select.sjnmusic_song` | Einzelnen Titel aus der Bibliothek auswählen und zur Queue hinzufügen |
+| Anzeige | `sensor.sjnmusic_playing` | Zeigt den aktuell laufenden Titel und die Queue |
 | Repeat | `select.sjnmusic_repeat_mode` | Repeat-Modus umschalten (off/one/all) |
 | Bibliothek | `service sjnmusic.play`, `service sjnmusic.init`, `service sjnmusic.import` | Titel spielen, neu laden, Dateien importieren |
 | Steuerung | `button.sjnmusic_play_pause`, `button.sjnmusic_rewind`, `button.sjnmusic_skip`, `button.sjnmusic_stop`, `button.sjnmusic_play_all` | Ein-Klick-Aktionen (Rewind springt 10 Sekunden zurück) |
@@ -72,6 +73,7 @@ Nach dem Ablegen der Dateien muss Home Assistant neu starten.
 Es werden automatisch alle Entitäten erstellt:
 - `media_player.sjnmusic`
 - `sensor.sjnmusic_now_playing`
+- `sensor.sjnmusic_playing`
 - `sensor.sjnmusic_smart_mode`
 - `sensor.sjnmusic_queue_length`
 - `sensor.sjnmusic_repeat_mode`
@@ -186,9 +188,9 @@ Die Integration nutzt folgende Endpunkte deines `sjnmusicd`:
 - `__init__.py` – Setup / Unload, Service-Registrierung.
 - `config_flow.py` – Einrichtungs-Assistent.
 - `media_player.py` – Die `MediaPlayerEntity`.
-- `sensor.py` – Diagnose-Sensoren (Now Playing, Smart, Queue, Volume, Repeat).
+- `sensor.py` – Sensoren (Now Playing, Playing, Smart, Queue, Volume, Repeat).
 - `button.py` – Ein-Klick-Buttons (Play/Pause, Skip, Stop, Smart, Queue, etc.).
-- `select.py` – Auswahlfelder (Repeat-Modus, Playlists).
+- `select.py` – Auswahlfelder (Repeat-Modus, Playlists, Titel-Picker).
 
 ## Lizenz
 
