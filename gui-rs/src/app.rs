@@ -68,6 +68,8 @@ pub struct SJNMusicApp {
     pub library_query: String,
     pub library_songs: Vec<Song>,
     pub library_loading: bool,
+    pub library_favorites_only: bool,
+    pub library_sort: String,
 
     pub queue_data: Option<QueueSnapshot>,
     pub queue_loading: bool,
@@ -195,6 +197,8 @@ impl SJNMusicApp {
             library_query: String::new(),
             library_songs: Vec::new(),
             library_loading: false,
+            library_favorites_only: false,
+            library_sort: "name".to_string(),
 
             queue_data: None,
             queue_loading: false,
@@ -607,6 +611,17 @@ impl SJNMusicApp {
                         ui.label(egui::RichText::new(&title).strong());
                         ui.label(egui::RichText::new(status).small().weak());
                     });
+                    if let Some(cur) = np.current.as_ref() {
+                        if let Some(new_rating) = crate::fmt::stars_widget(ui, cur.rating) {
+                            let daemon = self.daemon.clone();
+                            let id = cur.id;
+                            std::thread::spawn(move || {
+                                if let Err(e) = daemon.set_rating(id, new_rating) {
+                                    log::warn!("set rating failed: {e}");
+                                }
+                            });
+                        }
+                    }
                     ui.add_space(8.0);
                     ui.group(|ui| {
                         let elapsed = np.elapsed_secs;

@@ -369,6 +369,11 @@ impl SmartEngine {
             if !w.is_finite() || w < 0.0 {
                 w = 1.0;
             }
+            // Users' star ratings nudge the weight: 5 stars ~1.4x, 1 star
+            // ~0.6x, unrated stays 1.0x.
+            if let Some(r) = song.rating {
+                w *= (1.0 + 0.2 * (r.clamp(0, 5) as f64 - 3.0)).max(0.05);
+            }
             w += floor;
             if !use_fresh {
                 let pos = self.recent_position(song.id, current_id);

@@ -103,6 +103,10 @@ pub struct Song {
     pub source_created_at: Option<i64>,
     #[serde(default)]
     pub source_metadata: Option<String>,
+
+    /// 1..5 stars, `None` = unrated.
+    #[serde(default)]
+    pub rating: Option<i64>,
 }
 
 /// `[metadata]` section of the daemon config. Mirrors
@@ -693,6 +697,36 @@ impl DaemonClient {
 
     pub fn songs(&self) -> Result<Vec<Song>, DaemonError> {
         Ok(self.get::<SongsList>("/songs")?.songs)
+    }
+
+    /// `/songs` with optional minimum rating and sort key
+    /// (`name`, `rating`, `artist`, `album`, `year`, `duration`).
+    pub fn songs_ordered(
+        &self,
+        min_rating: Option<i64>,
+        sort: Option<&str>,
+    ) -> Result<Vec<Song>, DaemonError> {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(r) = min_rating {
+            parts.push(format!("min_rating={r}"));
+        }
+        if let Some(s) = sort {
+            parts.push(format!("sort={}", urlencoding::encode(s)));
+        }
+        let path = if parts.is_empty() {
+            "/songs".to_string()
+        } else {
+            format!("/songs?{}", parts.join("&"))
+        };
+        Ok(self.get::<SongsList>(&path)?.songs)
+    }
+
+    /// Set (or clear, with `rating = 0`) a song's star rating.
+    pub fn set_rating(&self, song_id: i64, rating: i64) -> Result<Song, DaemonError> {
+        self.post_json(
+            &format!("/songs/{song_id}/rating"),
+            &serde_json::json!({"rating": rating}),
+        )
     }
 
     /// Full detail row (metadata + source) for one song.

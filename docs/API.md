@@ -56,8 +56,10 @@ Authentication is optional and token-based.
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
-| `GET` | `/songs?q=` | All songs, sorted by name. Optional `q` is a SQL `LIKE` substring filter |
+| `GET` | `/songs?q=&min_rating=&sort=` | All songs. Optional `q` is a SQL `LIKE` substring filter, `min_rating=4` lists favorites, `sort` is `name` (default), `rating`, `artist`, `album`, `year`, or `duration` |
 | `GET` | `/songs/{id}` | One song with full metadata and original source |
+| `POST` | `/songs/{id}/rating` | Set the star rating. Body `{"rating": 0..5}`; `0` clears it |
+| `POST` | `/rate` | Set the rating by query. Body `{"query": "..."}` or `{"song_id": N}` plus `{"rating": 0..5}` |
 | `POST` | `/import` | Copy local audio files into the library. Body: `{"path": "..."}` or `{"paths": ["...", "..."]}` (also accepts `file` / `files`). Paths are resolved on the daemon host |
 | `POST` | `/import/upload?name=FILE` | Upload one audio file from the client. The request body is the raw file, not JSON. Limit: 500 MiB |
 | `POST` | `/del` | Delete a song from the database, disk, and queue. Body/query names the song |
@@ -202,9 +204,13 @@ Returned by `/songs`, `/songs/{id}`, `/search`, `/search/all`, `/play`, `/add`,
   "source_url": "https://www.youtube.com/watch?v=...",
   "source_identifier": "dQw4w9WgXcQ",
   "source_title": "Radiohead - Everything In Its Right Place",
-  "source_created_at": 1750000000
+  "source_created_at": 1750000000,
+  "rating": 4
 }
 ```
+
+`rating` is `1`–`5` stars and absent/`null` when unrated. Ratings also
+nudge Smart-mode weighting (5 stars ~1.4x, 1 star ~0.6x).
 
 `id`, `name`, and `path` are always present; `duration_secs` is omitted until
 it has been probed. Every other field is optional and null/absent when unknown.

@@ -120,7 +120,18 @@ def build_parser() -> argparse.ArgumentParser:
         "smart-status", help="show Smart mode status, current track and upcoming queue"
     )
     sub.add_parser("smart-stop", help="stop Smart mode (keeps the current queue)")
-    sub.add_parser("songs", help="list all known songs")
+    songs_p = sub.add_parser("songs", help="list all known songs")
+    songs_p.add_argument(
+        "--min-rating", type=int, default=None,
+        help="only songs with at least this many stars (1-5)",
+    )
+    songs_p.add_argument(
+        "--sort", default=None,
+        help="sort key: name, rating, artist, album, year, duration",
+    )
+    sub.add_parser("favorites", help="list favorite songs (4+ stars)")
+    rate_p = add_search_fields(sub.add_parser("rate", help="rate a song (0 clears, 1-5 stars)"))
+    rate_p.add_argument("stars", type=int, help="rating from 0 to 5")
     sub.add_parser("playlists", help="list all playlists")
     sub.add_parser("downloads", help="list recent yt-dlp download jobs")
     sub.add_parser("history", help="show recently played songs")
@@ -896,7 +907,11 @@ def print_response(args, status, payload):
         return
     if isinstance(obj, dict) and "songs" in obj:
         for s in obj["songs"]:
-            print(f"[{s['id']}] {s['name']}")
+            stars = s.get("rating")
+            prefix = ""
+            if stars:
+                prefix = "".join("★" if i < int(stars) else "☆" for i in range(5)) + " "
+            print(f"[{s['id']}] {prefix}{s['name']}")
         return
     if isinstance(obj, list):
         if obj and isinstance(obj[0], dict) and obj[0].get("songs") is not None:
@@ -1044,7 +1059,30 @@ def main(argv=None):
     elif args.cmd == "smart-stop":
         status, payload = request(args, host, port, "POST", "/smart/stop", body={})
     elif args.cmd == "songs":
-        status, payload = request(args, host, port, "GET", "/songs")
+        params = {}
+        if getattr(args, "min_rating", None) is not None:
+            params["min_rating"] = args.min_rating
+        if getattr(args, "sort", None):
+            params["sort"] = args.sort
+        status, payload = request(args, host, port, "GET", "/songs", query=params or None)
+    elif args.cmd == "favorites":
+        status, payload = request(
+            args, host, port, "GET", "/songs",
+            query={"min_rating": 4, "sort": "rating"},
+        )
+    elif args.cmd == "rate":
+        if not q:
+            print("error: 'rate' requires a song query", file=sys.stderr)
+            sys.exit(2)
+        status, payload = request(
+            args, host, port, "POST", "/rate",
+            body={"query": q, "rating": args.stars},
+        )
+        if status == 200 and not args.json:
+            obj = try_parse(payload) or {}
+            stars = obj.get("rating") or 0
+            print(f"[{obj.get('id', '-')}] {obj.get('name', '?')} -> {stars}/5 stars")
+            return
     elif args.cmd == "downloads":
         status, payload = request(args, host, port, "GET", "/downloads")
     elif args.cmd == "history":

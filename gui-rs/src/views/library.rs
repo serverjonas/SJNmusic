@@ -35,33 +35,45 @@ pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
             {
                 play_all_now(app);
             }
+            if ui.button("Refresh").clicked() {
+                refresh_now(app);
+            }
             let response = ui.add(
                 egui::TextEdit::singleline(&mut app.library_query)
                     .hint_text("Filter by name (fuzzy)")
                     .desired_width(f32::INFINITY),
             );
             if response.changed() && !app.library_loading {
-                app.library_loading = true;
-                let q = app.library_query.clone();
-                let daemon: Arc<DaemonClient> = app.daemon.clone();
-                let bus = app.library_results_bus.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(DEBOUNCE);
-                    let outcome = if q.is_empty() {
-                        daemon.songs()
-                    } else {
-                        daemon.search_all(&q)
-                    };
-                    let mut slot = bus.lock().unwrap();
-                    // Push an empty Vec on Err so the drain path clears
-                    // the loading spinner instead of leaving it stuck.
-                    *slot = Some(outcome.unwrap_or_default());
-                });
-            }
-            if ui.button("Refresh").clicked() {
-                refresh_now(app);
+                schedule_filter_fetch(app);
             }
         });
+    });
+    ui.horizontal(|ui| {
+        if ui
+            .checkbox(&mut app.library_favorites_only, "♥ Favorites (4+)")
+            .changed()
+        {
+            refresh_now(app);
+        }
+        ui.label("Sort:");
+        let before = app.library_sort.clone();
+        egui::ComboBox::from_id_salt("library-sort")
+            .selected_text(app.library_sort.clone())
+            .show_ui(ui, |ui| {
+                for opt in ["name", "rating", "artist", "album", "year", "duration"] {
+                    ui.selectable_value(&mut app.library_sort, opt.to_string(), opt);
+                }
+            });
+        if app.library_sort != before {
+            refresh_now(app);
+        }
+        if app.library_favorites_only {
+            ui.label(
+                egui::RichText::new("Showing songs with 4 or 5 stars")
+                    .small()
+                    .weak(),
+            );
+        }
     });
     ui.separator();
 
@@ -149,6 +161,13 @@ fn row(ui: &mut egui::Ui, song: &Song, app: &mut SJNMusicApp) {
                         meta.push_str(" · ");
                         meta.push_str(artist);
                     }
+                    if let Some(album) = song.album.as_deref() {
+                        meta.push_str(" · ");
+                        meta.push_str(album);
+                    }
+                    if let Some(year) = song.release_year {
+                        meta.push_str(&format!(" ({year})"));
+                    }
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(meta).small().weak());
                         if let Some(status) = song.metadata_status.as_deref() {
@@ -160,6 +179,9 @@ fn row(ui: &mut egui::Ui, song: &Song, app: &mut SJNMusicApp) {
                         }
                     });
                 });
+                if let Some(new_rating) = crate::fmt::stars_widget(ui, song.rating) {
+                    apply_rating(app, song.id, new_rating);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("delete").clicked() {
                         app.fire_action("/del", serde_json::json!({"query": song.name}));
@@ -215,6 +237,12 @@ fn song_detail(ui: &mut egui::Ui, app: &mut SJNMusicApp, song: &Song) {
                 });
             });
             ui.label(egui::RichText::new(&song.path).small().weak());
+            ui.horizontal(|ui| {
+                ui.label("Rating:");
+                if let Some(new_rating) = crate::fmt::stars_widget(ui, song.rating) {
+                    apply_rating(app, song.id, new_rating);
+                }
+            });
             ui.add_space(4.0);
 
             ui.columns(2, |cols| {
@@ -482,9 +510,87 @@ fn refresh_now(app: &mut SJNMusicApp) {
     app.library_loading = true;
     let daemon = app.daemon.clone();
     let bus = app.library_results_bus.clone();
-    let outcome = daemon.songs();
+    let outcome = fetch_library(&daemon, &app.library_query, app.library_favorites_only, &app.library_sort);
     let mut slot = bus.lock().unwrap();
     *slot = Some(outcome.unwrap_or_default());
     app.library_loading = false;
     let _ = Instant::now(); // silence "unused" if compiler complains
+}
+
+/// Debounced re-fetch used while the user types in the filter box.
+fn schedule_filter_fetch(app: &mut SJNMusicApp) {
+    app.library_loading = true;
+    let q = app.library_query.clone();
+    let favorites = app.library_favorites_only;
+    let sort = app.library_sort.clone();
+    let daemon: Arc<DaemonClient> = app.daemon.clone();
+    let bus = app.library_results_bus.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(DEBOUNCE);
+        let outcome = fetch_library(&daemon, &q, favorites, &sort);
+        let mut slot = bus.lock().unwrap();
+        // Push an empty Vec on Err so the drain path clears
+        // the loading spinner instead of leaving it stuck.
+        *slot = Some(outcome.unwrap_or_default());
+    });
+}
+
+fn fetch_library(
+    daemon: &DaemonClient,
+    q: &str,
+    favorites_only: bool,
+    sort: &str,
+) -> Result<Vec<Song>, crate::daemon::DaemonError> {
+    if q.trim().is_empty() {
+        daemon.songs_ordered(if favorites_only { Some(4) } else { None }, Some(sort))
+    } else {
+        let mut songs = daemon.search_all(q)?;
+        if favorites_only {
+            songs.retain(|s| s.rating.unwrap_or(0) >= 4);
+        }
+        Ok(songs)
+    }
+}
+
+/// Persist a rating change and update every cached copy in the GUI.
+pub fn apply_rating(app: &mut SJNMusicApp, song_id: i64, new_rating: i64) {
+    let daemon = app.daemon.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = daemon.set_rating(song_id, new_rating) {
+            log::warn!("set rating failed: {e}");
+        }
+    });
+    let stored = if new_rating == 0 { None } else { Some(new_rating) };
+    for s in app.library_songs.iter_mut() {
+        if s.id == song_id {
+            s.rating = stored;
+        }
+    }
+    if let Some(detail) = app.song_detail.as_mut() {
+        if detail.id == song_id {
+            detail.rating = stored;
+        }
+    }
+    for pl in app.playlists_data.iter_mut() {
+        for s in pl.songs.iter_mut() {
+            if s.id == song_id {
+                s.rating = stored;
+            }
+        }
+    }
+    for pl in app.playlist_data.values_mut() {
+        for s in pl.songs.iter_mut() {
+            if s.id == song_id {
+                s.rating = stored;
+            }
+        }
+    }
+    app.push_toast(
+        if new_rating == 0 {
+            "Rating cleared".to_string()
+        } else {
+            format!("Rated {} star(s)", new_rating)
+        },
+        ToastLevel::Success,
+    );
 }

@@ -242,8 +242,10 @@ fn handle(
                 "GET  /help",
                 "GET  /auth/token (localhost-only; returns the bearer token when auth is enabled)",
                 "POST /auth/pair (localhost-only; pairing-style token endpoint, currently returns the same token as /auth/token)",
-                "GET  /songs?q=",
+                "GET  /songs?q=&min_rating=&sort= (sort: name|rating|artist|album|year|duration)",
                 "GET  /songs/{id} (full metadata + original source)",
+                "POST /songs/{id}/rating {rating: 0..5} (0 clears the rating)",
+                "POST /rate {song_id|query, rating: 0..5}",
                 "GET  /search?q=... (best match) or POST /search {query}",
                 "GET  /search/all?q=... (every match above threshold)",
                 "GET  /search/yt?q=...&limit=N (raw yt-dlp candidates for picker)",
@@ -384,9 +386,45 @@ fn handle(
 
         Route::Songs => {
             let q = query_params.get("q").map(|s| s.as_str());
+            let min_rating = query_params
+                .get("min_rating")
+                .and_then(|s| s.parse::<i64>().ok());
+            let sort = query_params.get("sort").map(|s| s.as_str());
             json_response(200, &serde_json::json!({
-                "songs": state.list_songs_filtered(q),
+                "songs": state.list_songs_filtered(q, min_rating, sort),
             }))
+        }
+
+        Route::SongRating(id) => match rating_from_body(&body_text) {
+            Ok(rating) => match state.set_rating(Some(id), None, rating) {
+                Ok(song) => json_response(200, &song),
+                Err(e) => error_response(e),
+            },
+            Err(e) => error_response(e),
+        },
+
+        Route::Rate => {
+            let body_value = parse_body(&body_text).ok();
+            let song_id = body_value
+                .as_ref()
+                .and_then(|v| v.get("song_id").and_then(|x| x.as_i64()));
+            let query = body_value.as_ref().and_then(|v| {
+                for key in ["query", "name", "song", "q"] {
+                    if let Some(s) = v.get(key).and_then(|x| x.as_str()) {
+                        if !s.is_empty() {
+                            return Some(s.to_string());
+                        }
+                    }
+                }
+                None
+            });
+            match rating_from_body(&body_text) {
+                Ok(rating) => match state.set_rating(song_id, query.as_deref(), rating) {
+                    Ok(song) => json_response(200, &song),
+                    Err(e) => error_response(e),
+                },
+                Err(e) => error_response(e),
+            }
         }
 
         Route::SongDetail(id) => match state.all_songs().into_iter().find(|s| s.id == id) {
@@ -992,6 +1030,8 @@ enum Route {
     AuthPair,
     Songs,
     SongDetail(i64),
+    SongRating(i64),
+    Rate,
     MetadataStatus,
     MetadataSettingsGet,
     MetadataSettingsSet,
@@ -1053,10 +1093,15 @@ fn route_for(method: &Method, path: &str) -> Route {
         (Method::Get, "/auth/token") => Route::AuthTokenGet,
         (Method::Post, "/auth/pair") => Route::AuthPair,
         (Method::Get, "/songs") => Route::Songs,
+        (Method::Post, path) if path.starts_with("/songs/") && path.ends_with("/rating") => {
+            let rest = &path["/songs/".len()..path.len() - "/rating".len()];
+            rest.parse::<i64>().map(Route::SongRating).unwrap_or(Route::NotFound)
+        }
         (Method::Get, path) if path.starts_with("/songs/") => path["/songs/".len()..]
             .parse::<i64>()
             .map(Route::SongDetail)
             .unwrap_or(Route::NotFound),
+        (Method::Post, "/rate") => Route::Rate,
         (Method::Get, "/metadata/status") => Route::MetadataStatus,
         (Method::Get, "/metadata/settings") => Route::MetadataSettingsGet,
         (Method::Post, "/metadata/settings") => Route::MetadataSettingsSet,
@@ -1242,6 +1287,18 @@ fn metadata_target_from_body(
         }
     }
     Err("missing 'song_id' or 'query' in body".to_string())
+}
+
+fn rating_from_body(body: &str) -> Result<i64, String> {
+    let v = parse_body(body).map_err(|e| format!("invalid JSON body: {e}"))?;
+    if let Some(obj) = v.as_object() {
+        for key in ["rating", "stars", "value"] {
+            if let Some(n) = obj.get(key).and_then(|x| x.as_i64()) {
+                return Ok(n);
+            }
+        }
+    }
+    Err("missing 'rating' (0..5) in body".to_string())
 }
 
 fn name_from_body(body: &str) -> Result<String, String> {

@@ -147,6 +147,10 @@ pub struct Song {
     pub source_created_at: Option<i64>,
     #[serde(default)]
     pub source_metadata: Option<String>,
+
+    // ---- User rating (1..5 stars, None = unrated) --------------------
+    #[serde(default)]
+    pub rating: Option<i64>,
 }
 
 impl Song {
@@ -229,6 +233,7 @@ pub(crate) fn song_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Song> {
         source_platform: s("source_platform"),
         source_created_at: i("source_created_at"),
         source_metadata: s("source_metadata"),
+        rating: i("rating"),
     })
 }
 
@@ -448,30 +453,58 @@ impl DaemonState {
 
     /// All songs sorted by name (used internally and by `/songs`).
     pub fn all_songs(&self) -> Vec<Song> {
-        Self::list_songs(&self.lock_conn(), None)
+        Self::list_songs(&self.lock_conn(), None, None, None)
     }
 
-    /// Used by `/songs?q=...` to filter without a separate search round-trip.
-    pub fn list_songs_filtered(&self, q: Option<&str>) -> Vec<Song> {
+    /// Used by `/songs?q=...&min_rating=...&sort=...` to filter without a
+    /// separate search round-trip.
+    pub fn list_songs_filtered(
+        &self,
+        q: Option<&str>,
+        min_rating: Option<i64>,
+        sort: Option<&str>,
+    ) -> Vec<Song> {
         let pattern = q.map(|q| {
             // Escape `%`, `_`, and `\` so users can search for those literally.
             q.replace('\\', "\\\\")
                 .replace('%', "\\%")
                 .replace('_', "\\_")
         });
-        Self::list_songs(&self.lock_conn(), pattern.as_deref())
+        Self::list_songs(&self.lock_conn(), pattern.as_deref(), min_rating, sort)
     }
 
-    fn list_songs(conn: &Connection, filter: Option<&str>) -> Vec<Song> {
-        let (sql, has_filter) = match filter {
-            Some(_) => (
-                "SELECT * FROM songs \
-                 WHERE name LIKE ? ESCAPE '\\' ORDER BY name",
-                true,
-            ),
-            None => ("SELECT * FROM songs ORDER BY name", false),
+    fn list_songs(
+        conn: &Connection,
+        filter: Option<&str>,
+        min_rating: Option<i64>,
+        sort: Option<&str>,
+    ) -> Vec<Song> {
+        let order = match sort.unwrap_or("name").trim().to_lowercase().as_str() {
+            "rating" => "rating IS NULL, rating DESC, name COLLATE NOCASE",
+            "artist" => "artist IS NULL, artist COLLATE NOCASE, album COLLATE NOCASE, track_number",
+            "album" => "album IS NULL, album COLLATE NOCASE, disc_number, track_number, name COLLATE NOCASE",
+            "year" | "release_year" => "release_year IS NULL, release_year DESC, name COLLATE NOCASE",
+            "duration" | "duration_secs" => "duration_secs IS NULL, duration_secs DESC, name COLLATE NOCASE",
+            _ => "name COLLATE NOCASE",
         };
-        let mut stmt = match conn.prepare(sql) {
+        let mut clauses: Vec<String> = Vec::new();
+        let mut string_args: Vec<String> = Vec::new();
+        let mut int_args: Vec<i64> = Vec::new();
+        if let Some(f) = filter {
+            clauses.push("name LIKE ? ESCAPE '\\'".to_string());
+            string_args.push(format!("%{f}%"));
+        }
+        if let Some(min) = min_rating {
+            clauses.push("rating >= ?".to_string());
+            int_args.push(min);
+        }
+        let where_sql = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", clauses.join(" AND "))
+        };
+        let sql = format!("SELECT * FROM songs{where_sql} ORDER BY {order}");
+        let mut stmt = match conn.prepare(&sql) {
             Ok(s) => s,
             Err(e) => {
                 error!("Failed to list songs: {e}");
@@ -479,14 +512,78 @@ impl DaemonState {
             }
         };
 
-        let mapped = if has_filter {
-            stmt.query_map(params![format!("%{}%", filter.unwrap_or(""))], song_from_row)
-        } else {
-            stmt.query_map([], song_from_row)
-        };
+        let mut param_values: Vec<rusqlite::types::Value> = Vec::new();
+        for s in &string_args {
+            param_values.push(rusqlite::types::Value::Text(s.clone()));
+        }
+        for i in &int_args {
+            param_values.push(rusqlite::types::Value::Integer(*i));
+        }
+        let mapped = stmt.query_map(rusqlite::params_from_iter(param_values), song_from_row);
         mapped
             .map(|it| it.filter_map(Result::ok).collect())
             .unwrap_or_default()
+    }
+
+    /// Set (or clear, with `rating = 0`) the star rating of one song. The
+    /// in-memory queue/current/cycle copies are updated too, so the next
+    /// playback does not show a stale rating.
+    pub fn set_rating(
+        &mut self,
+        song_id: Option<i64>,
+        query: Option<&str>,
+        rating: i64,
+    ) -> Result<Song, String> {
+        if !(0..=5).contains(&rating) {
+            return Err(format!("rating must be between 0 and 5, got {rating}"));
+        }
+        let id = match song_id {
+            Some(id) => id,
+            None => {
+                let q = query.ok_or_else(|| "missing song_id or query".to_string())?;
+                self.search(q)
+                    .ok_or_else(|| format!("song not found: {q}"))?
+                    .id
+            }
+        };
+        let stored: Option<i64> = if rating == 0 { None } else { Some(rating) };
+        {
+            let conn = self.lock_conn();
+            let affected = conn
+                .execute(
+                    "UPDATE songs SET rating = ?1 WHERE id = ?2",
+                    params![stored, id],
+                )
+                .map_err(|e| e.to_string())?;
+            if affected == 0 {
+                return Err(format!("song not found: {id}"));
+            }
+        }
+        let update = |s: &mut Song| {
+            if s.id == id {
+                s.rating = stored;
+            }
+        };
+        for s in self.queue.iter_mut() {
+            update(s);
+        }
+        for s in self.cycle_snapshot.iter_mut() {
+            update(s);
+        }
+        if let Some(cur) = self.current.as_mut() {
+            update(cur);
+        }
+        let song = {
+            let conn = self.lock_conn();
+            conn.query_row(
+                "SELECT * FROM songs WHERE id = ?1",
+                params![id],
+                song_from_row,
+            )
+            .map_err(|e| format!("could not read back song {id}: {e}"))?
+        };
+        info!("Rating for {} (id={id}) set to {}", song.name, rating);
+        Ok(song)
     }
 
     fn insert_song(conn: &Connection, name: &str, path: &str) -> rusqlite::Result<i64> {

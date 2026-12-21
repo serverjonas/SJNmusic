@@ -9,7 +9,8 @@ use crate::paths::{db_path, ensure_dirs};
 ///    metadata_cache).
 /// 2: song metadata/source/content columns and their indexes.
 /// 3: history listening-event columns (session, completion, skip) and index.
-pub const SCHEMA_VERSION: i64 = 3;
+/// 4: per-song rating (0/absent = unrated, 1..5 = stars).
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Every metadata/source column added after the original `songs` table.
 /// Kept in one list so migration is a single idempotent loop and tests
@@ -237,6 +238,9 @@ fn apply_migrations(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
             "CREATE INDEX IF NOT EXISTS idx_history_session_id
                  ON history(session_id);",
         )?;
+    }
+    if from < 4 {
+        add_column_if_missing(tx, "songs", "rating", "INTEGER")?;
     }
     Ok(())
 }

@@ -23,6 +23,31 @@ pub fn big_secs(secs: f64) -> String {
     format!("{}s", s)
 }
 
+/// Five clickable stars for a song rating. Returns `Some(new_rating)` when
+/// the user clicks a star (clicking the current star again clears it to 0).
+pub fn stars_widget(ui: &mut egui::Ui, current: Option<i64>) -> Option<i64> {
+    let cur = current.unwrap_or(0);
+    let mut changed = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 1.0;
+        for star in 1..=5 {
+            let filled = star <= cur;
+            let label = if filled { "★" } else { "☆" };
+            let btn = egui::Button::new(label).frame(false);
+            if ui.add(btn).on_hover_text(format!("{star} star(s)")).clicked() {
+                changed = Some(if star == cur { 0 } else { star });
+            }
+        }
+    });
+    changed
+}
+
+/// Compact read-only star string for list rows: `★★★☆☆`.
+pub fn star_string(rating: Option<i64>) -> String {
+    let cur = rating.unwrap_or(0).clamp(0, 5) as usize;
+    format!("{}{}", "★".repeat(cur), "☆".repeat(5 - cur))
+}
+
 /// HTML-escape for `egui::RichText` doesn't need it but for raw markup
 /// we still want a helper to centralise the rules.
 #[allow(dead_code)]
