@@ -10,6 +10,7 @@ Diese Integration bindet den [SJNmusic](https://github.com/Serverjonas/SJNMusic)
 | Smart-Modus | `switch.sjnmusic_smart_mode`, `sensor.sjnmusic_smart_mode` | Adaptive Wiedergabe an/aus (Switch zeigt Status), Status anzeigen |
 | Queue | `button.sjnmusic_queue_clear`, `button.sjnmusic_queue_shuffle`, `sensor.sjnmusic_queue_length` | Queue leeren, mischen, Länge anzeigen |
 | Playlists | `select.sjnmusic_playlist`, `service sjnmusic.play` | Playliste auswählen und abspielen |
+| Bibliothek | `select.sjnmusic_song` | Einzelnen Titel aus der Bibliothek auswählen und abspielen |
 | Repeat | `select.sjnmusic_repeat_mode` | Repeat-Modus umschalten (off/one/all) |
 | Bibliothek | `service sjnmusic.play`, `service sjnmusic.init`, `service sjnmusic.import` | Titel spielen, neu laden, Dateien importieren |
 | Steuerung | `button.sjnmusic_play_pause`, `button.sjnmusic_rewind`, `button.sjnmusic_skip`, `button.sjnmusic_stop`, `button.sjnmusic_play_all` | Ein-Klick-Aktionen (Rewind springt 10 Sekunden zurück) |
@@ -85,6 +86,7 @@ Es werden automatisch alle Entitäten erstellt:
 - `switch.sjnmusic_smart_mode`
 - `select.sjnmusic_repeat_mode`
 - `select.sjnmusic_playlist`
+- `select.sjnmusic_song`
 
 ### 4. Entitäten ausblenden (optional)
 
