@@ -106,6 +106,7 @@ pub enum Route {
     Queue,
     Playlists,
     Playlist(String),
+    SmartPlaylist(String),
     SearchDownload,
     Downloads,
     History,
@@ -121,6 +122,7 @@ impl Route {
             Route::Queue => "Queue",
             Route::Playlists => "Playlists",
             Route::Playlist(_) => "Playlist",
+            Route::SmartPlaylist(_) => "Smart Playlist",
             Route::SearchDownload => "Search + Download",
             Route::Downloads => "Downloads",
             Route::History => "History",
@@ -138,6 +140,9 @@ impl Route {
             Route::Playlist(name) => {
                 format!("#playlist/{}", urlencoding::encode(name))
             }
+            Route::SmartPlaylist(name) => {
+                format!("#smart-playlist/{}", urlencoding::encode(name))
+            }
             other => {
                 let s = match other {
                     Route::Library => "library",
@@ -149,7 +154,7 @@ impl Route {
                     Route::History => "history",
                     Route::Stats => "stats",
                     Route::Settings => "settings",
-                    Route::Playlist(_) => unreachable!(),
+                    Route::Playlist(_) | Route::SmartPlaylist(_) => unreachable!(),
                 };
                 format!("#{}", s)
             }

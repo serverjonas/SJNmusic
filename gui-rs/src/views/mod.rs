@@ -15,6 +15,7 @@ pub mod albums;
 pub mod queue;
 pub mod playlists;
 pub mod playlist;
+pub mod smart_playlist;
 pub mod search_download;
 pub mod downloads;
 pub mod history;
@@ -32,6 +33,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
         Route::Queue => queue::show(ui, app),
         Route::Playlists => playlists::show(ui, app),
         Route::Playlist(name) => playlist::show(ui, app, &name),
+        Route::SmartPlaylist(name) => smart_playlist::show(ui, app, &name),
         Route::SearchDownload => search_download::show(ui, app),
         Route::Downloads => downloads::show(ui, app),
         Route::History => history::show(ui, app),

@@ -585,6 +585,20 @@ pub fn apply_rating(app: &mut SJNMusicApp, song_id: i64, new_rating: i64) {
             }
         }
     }
+    for pl in app.smart_playlist_data.values_mut() {
+        for s in pl.songs.iter_mut() {
+            if s.id == song_id {
+                s.rating = stored;
+            }
+        }
+    }
+    for pl in app.albums_data.iter_mut() {
+        for s in pl.songs.iter_mut() {
+            if s.id == song_id {
+                s.rating = stored;
+            }
+        }
+    }
     app.push_toast(
         if new_rating == 0 {
             "Rating cleared".to_string()

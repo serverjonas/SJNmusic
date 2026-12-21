@@ -270,6 +270,51 @@ pub struct Playlist {
     pub songs: Vec<Song>,
 }
 
+/// Rule set of a smart (automatic) playlist. Every field is optional; an
+/// empty rule set matches the whole library. Matching is evaluated against
+/// the songs table plus accumulated history plays.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SmartPlaylistRules {
+    #[serde(default)]
+    pub genre: Option<String>,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub min_rating: Option<i64>,
+    #[serde(default)]
+    pub min_year: Option<i64>,
+    #[serde(default)]
+    pub max_year: Option<i64>,
+    /// Only songs whose last play is within the last N days.
+    #[serde(default)]
+    pub played_within_days: Option<i64>,
+    /// Only songs not played in the last N days (never played counts as match).
+    #[serde(default)]
+    pub not_played_days: Option<i64>,
+    #[serde(default)]
+    pub min_plays: Option<i64>,
+    #[serde(default)]
+    pub max_plays: Option<i64>,
+    /// Maximum number of songs (0 or absent = no limit).
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// `name` (default), `rating`, `plays`, `last_played`, `year`, `random`.
+    #[serde(default)]
+    pub sort: Option<String>,
+}
+
+/// A smart playlist with its currently matching songs.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SmartPlaylist {
+    pub id: i64,
+    pub name: String,
+    pub rules: SmartPlaylistRules,
+    pub song_count: usize,
+    pub songs: Vec<Song>,
+}
+
 /// One album as returned by `/albums`: songs grouped by album + artist.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Album {
@@ -2381,6 +2426,293 @@ impl DaemonState {
             name: name.to_string(),
             songs: Self::load_playlist_songs(&conn, playlist_id),
         })
+    }
+
+    // ------------------------------------------------------------------
+    // Smart (rule-based) playlists
+    // ------------------------------------------------------------------
+
+    /// Evaluate a rule set against the library. Returns matching songs in
+    /// the requested order, truncated to `limit` when set.
+    fn evaluate_smart_rules(
+        conn: &Connection,
+        rules: &SmartPlaylistRules,
+    ) -> Vec<Song> {
+        use std::collections::HashMap;
+        let now = unix_secs();
+        let mut stats: HashMap<i64, (i64, Option<i64>)> = HashMap::new();
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT song_id, COUNT(*), MAX(played_at) FROM history GROUP BY song_id",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                ))
+            }) {
+                for (id, plays, last) in rows.flatten() {
+                    stats.insert(id, (plays, last));
+                }
+            }
+        }
+
+        let contains = |hay: &Option<String>, needle: &Option<String>| -> bool {
+            match needle.as_deref().map(|s| s.trim().to_lowercase()) {
+                Some(n) if !n.is_empty() => hay
+                    .as_deref()
+                    .map(|h| h.to_lowercase().contains(&n))
+                    .unwrap_or(false),
+                _ => true,
+            }
+        };
+
+        let mut songs: Vec<Song> = Self::list_songs(conn, None, None, None)
+            .into_iter()
+            .filter(|s| {
+                if !contains(&s.genre, &rules.genre) {
+                    return false;
+                }
+                if let Some(a) = rules.artist.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+                    let needle = a.to_lowercase();
+                    let hit = s
+                        .artist
+                        .as_deref()
+                        .or(s.album_artist.as_deref())
+                        .map(|v| v.to_lowercase().contains(&needle))
+                        .unwrap_or(false);
+                    if !hit {
+                        return false;
+                    }
+                }
+                if !contains(&s.album, &rules.album) {
+                    return false;
+                }
+                if let Some(min) = rules.min_rating {
+                    if s.rating.unwrap_or(0) < min {
+                        return false;
+                    }
+                }
+                if let Some(min) = rules.min_year {
+                    if s.release_year.map(|y| y < min).unwrap_or(true) {
+                        return false;
+                    }
+                }
+                if let Some(max) = rules.max_year {
+                    if s.release_year.map(|y| y > max).unwrap_or(true) {
+                        return false;
+                    }
+                }
+                let (plays, last_played) = stats.get(&s.id).copied().unwrap_or((0, None));
+                if let Some(days) = rules.played_within_days.filter(|d| *d > 0) {
+                    let cutoff = now - days * 86_400;
+                    if last_played.map(|t| t < cutoff).unwrap_or(true) {
+                        return false;
+                    }
+                }
+                if let Some(days) = rules.not_played_days.filter(|d| *d > 0) {
+                    let cutoff = now - days * 86_400;
+                    if last_played.map(|t| t >= cutoff).unwrap_or(false) {
+                        return false;
+                    }
+                }
+                if let Some(min) = rules.min_plays {
+                    if plays < min {
+                        return false;
+                    }
+                }
+                if let Some(max) = rules.max_plays {
+                    if plays > max {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
+
+        let plays_of = |id: i64| stats.get(&id).map(|(p, _)| *p).unwrap_or(0);
+        let last_of = |id: i64| stats.get(&id).and_then(|(_, l)| *l);
+        match rules.sort.as_deref().unwrap_or("name").trim().to_lowercase().as_str() {
+            "rating" => songs.sort_by(|a, b| {
+                let ra = a.rating.unwrap_or(0);
+                let rb = b.rating.unwrap_or(0);
+                rb.cmp(&ra).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            }),
+            "plays" => songs.sort_by(|a, b| {
+                plays_of(b.id)
+                    .cmp(&plays_of(a.id))
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            }),
+            "last_played" => songs.sort_by(|a, b| {
+                last_of(b.id)
+                    .unwrap_or(0)
+                    .cmp(&last_of(a.id).unwrap_or(0))
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            }),
+            "year" => songs.sort_by(|a, b| {
+                b.release_year
+                    .unwrap_or(0)
+                    .cmp(&a.release_year.unwrap_or(0))
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            }),
+            "random" => {
+                use rand::seq::SliceRandom;
+                songs.shuffle(&mut rand::thread_rng());
+            }
+            _ => songs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+        }
+        if let Some(limit) = rules.limit.filter(|l| *l > 0) {
+            songs.truncate(limit);
+        }
+        songs
+    }
+
+    pub fn list_smart_playlists(&self) -> Vec<SmartPlaylist> {
+        let conn = self.lock_conn();
+        let mut stmt = match conn.prepare(
+            "SELECT id, name, rules FROM smart_playlists ORDER BY name COLLATE NOCASE",
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                error!("Failed to list smart playlists: {e}");
+                return Vec::new();
+            }
+        };
+        let rows: Vec<(i64, String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map(|it| it.filter_map(Result::ok).collect())
+            .unwrap_or_default();
+        drop(stmt);
+        rows.into_iter()
+            .map(|(id, name, rules_json)| {
+                let rules: SmartPlaylistRules =
+                    serde_json::from_str(&rules_json).unwrap_or_default();
+                let songs = Self::evaluate_smart_rules(&conn, &rules);
+                SmartPlaylist {
+                    id,
+                    name,
+                    rules,
+                    song_count: songs.len(),
+                    songs,
+                }
+            })
+            .collect()
+    }
+
+    pub fn get_smart_playlist(&self, name: &str) -> Result<SmartPlaylist, String> {
+        let conn = self.lock_conn();
+        let (id, rules_json): (i64, String) = conn
+            .query_row(
+                "SELECT id, rules FROM smart_playlists WHERE name = ?1",
+                params![name],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|_| format!("smart playlist not found: {name}"))?;
+        let rules: SmartPlaylistRules =
+            serde_json::from_str(&rules_json).unwrap_or_default();
+        let songs = Self::evaluate_smart_rules(&conn, &rules);
+        Ok(SmartPlaylist {
+            id,
+            name: name.to_string(),
+            rules,
+            song_count: songs.len(),
+            songs,
+        })
+    }
+
+    /// Create a smart playlist, or replace the rules of an existing one.
+    pub fn save_smart_playlist(
+        &self,
+        name: &str,
+        rules: &SmartPlaylistRules,
+    ) -> Result<SmartPlaylist, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("playlist name must not be empty".to_string());
+        }
+        let rules_json = serde_json::to_string(rules).map_err(|e| e.to_string())?;
+        let conn = self.lock_conn();
+        conn.execute(
+            "INSERT INTO smart_playlists (name, rules, created_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(name) DO UPDATE SET rules = excluded.rules",
+            params![name, rules_json, unix_secs()],
+        )
+        .map_err(|e| e.to_string())?;
+        drop(conn);
+        info!("Saved smart playlist {name}");
+        self.get_smart_playlist(name)
+    }
+
+    pub fn delete_smart_playlist(&self, name: &str) -> Result<(), String> {
+        let conn = self.lock_conn();
+        let affected = conn
+            .execute(
+                "DELETE FROM smart_playlists WHERE name = ?1",
+                params![name],
+            )
+            .map_err(|e| e.to_string())?;
+        if affected == 0 {
+            return Err(format!("smart playlist not found: {name}"));
+        }
+        info!("Deleted smart playlist {name}");
+        Ok(())
+    }
+
+    /// Rename a smart playlist and/or replace its rules.
+    pub fn update_smart_playlist(
+        &self,
+        old_name: &str,
+        new_name: Option<&str>,
+        rules: Option<&SmartPlaylistRules>,
+    ) -> Result<SmartPlaylist, String> {
+        let target_name = new_name
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or(old_name)
+            .to_string();
+        let rules_json = match rules {
+            Some(r) => Some(serde_json::to_string(r).map_err(|e| e.to_string())?),
+            None => None,
+        };
+        let conn = self.lock_conn();
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let affected = tx
+            .execute(
+                "UPDATE smart_playlists
+                 SET name = ?1, rules = COALESCE(?2, rules)
+                 WHERE name = ?3",
+                params![target_name, rules_json, old_name],
+            )
+            .map_err(|e| e.to_string())?;
+        if affected == 0 {
+            tx.rollback().ok();
+            return Err(format!("smart playlist not found: {old_name}"));
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        drop(conn);
+        info!("Updated smart playlist {old_name} -> {target_name}");
+        self.get_smart_playlist(&target_name)
+    }
+
+    /// Evaluate a smart playlist and make it the playback queue.
+    pub fn play_smart_playlist(&mut self, name: &str) -> Result<SmartPlaylist, String> {
+        let pl = self.get_smart_playlist(name)?;
+        if pl.songs.is_empty() {
+            return Err(format!("smart playlist {name} matches no songs"));
+        }
+        self.deactivate_smart();
+        {
+            let conn = self.lock_conn();
+            Self::queue_clear_db(&conn).map_err(|e| e.to_string())?;
+            for s in &pl.songs {
+                Self::queue_append_db(&conn, s.id).map_err(|e| e.to_string())?;
+            }
+        }
+        self.queue = pl.songs.clone();
+        self.cycle_snapshot = pl.songs.clone();
+        info!("Playing smart playlist {name} ({} songs)", pl.songs.len());
+        Ok(pl)
     }
 }
 

@@ -9,7 +9,7 @@ use crate::auth;
 use crate::config::MetadataConfig;
 use crate::metadata;
 use crate::scan;
-use crate::state::{init_async, init_batch, DaemonState, RepeatMode};
+use crate::state::{init_async, init_batch, DaemonState, RepeatMode, SmartPlaylistRules};
 use crate::youtube::{pick_best, rank_query, AUTO_PICK_MARGIN};
 
 #[derive(Serialize)]
@@ -308,6 +308,12 @@ fn handle(
                 "DELETE /playlists/{name}/songs/{id}",
                 "POST /playlists/{name}/reorder {from, to}",
                 "POST /playlists/{name}/duplicate {name}",
+                "GET  /smart-playlists (rule-based playlists with matching songs)",
+                "POST /smart-playlists {name, rules} (create or replace rules)",
+                "GET  /smart-playlists/{name}",
+                "PATCH /smart-playlists/{name} {name?, rules?}",
+                "DELETE /smart-playlists/{name}",
+                "POST /smart-playlists/{name}/play",
             ]
         }));
         return Ok(request.respond(resp)?);
@@ -936,6 +942,78 @@ fn handle(
             Err(e) => error_response(e),
         },
 
+        Route::SmartPlaylistsList => json_response(200, &state.list_smart_playlists()),
+
+        Route::SmartPlaylistCreate => {
+            let v = match parse_body(&body_text) {
+                Ok(v) => v,
+                Err(e) => {
+                    let resp = error_response(format!("invalid JSON body: {e}"));
+                    return Ok(request.respond(resp)?);
+                }
+            };
+            let Some(name) = v.get("name").and_then(|x| x.as_str()).map(str::to_string) else {
+                let resp = error_response("missing 'name' in body");
+                return Ok(request.respond(resp)?);
+            };
+            let rules = match smart_rules_from_value(v.get("rules")) {
+                Ok(r) => r,
+                Err(e) => {
+                    let resp = error_response(e);
+                    return Ok(request.respond(resp)?);
+                }
+            };
+            match state.save_smart_playlist(&name, &rules) {
+                Ok(pl) => json_response(200, &pl),
+                Err(e) => error_response(e),
+            }
+        }
+
+        Route::SmartPlaylistGet(name) => match state.get_smart_playlist(&name) {
+            Ok(pl) => json_response(200, &pl),
+            Err(e) => error_response(e),
+        },
+
+        Route::SmartPlaylistUpdate(name) => {
+            let v = match parse_body(&body_text) {
+                Ok(v) => v,
+                Err(e) => {
+                    let resp = error_response(format!("invalid JSON body: {e}"));
+                    return Ok(request.respond(resp)?);
+                }
+            };
+            let new_name = v
+                .get("name")
+                .and_then(|x| x.as_str())
+                .map(str::to_string)
+                .filter(|n| !n.trim().is_empty());
+            let rules = if v.get("rules").is_some() {
+                match smart_rules_from_value(v.get("rules")) {
+                    Ok(r) => Some(r),
+                    Err(e) => {
+                        let resp = error_response(e);
+                        return Ok(request.respond(resp)?);
+                    }
+                }
+            } else {
+                None
+            };
+            match state.update_smart_playlist(&name, new_name.as_deref(), rules.as_ref()) {
+                Ok(pl) => json_response(200, &pl),
+                Err(e) => error_response(e),
+            }
+        }
+
+        Route::SmartPlaylistDelete(name) => match state.delete_smart_playlist(&name) {
+            Ok(()) => json_response(200, &serde_json::json!({"deleted": name})),
+            Err(e) => error_response(e),
+        },
+
+        Route::SmartPlaylistPlay(name) => match state.play_smart_playlist(&name) {
+            Ok(pl) => json_response(200, &pl),
+            Err(e) => error_response(e),
+        },
+
         Route::NotFound => json_response(404, &ApiError {
             error: format!("no route for {method} {path}"),
         }),
@@ -1125,6 +1203,12 @@ enum Route {
     PlaylistRemoveSong(String, i64),
     PlaylistReorder(String),
     PlaylistDuplicate(String),
+    SmartPlaylistsList,
+    SmartPlaylistCreate,
+    SmartPlaylistGet(String),
+    SmartPlaylistUpdate(String),
+    SmartPlaylistDelete(String),
+    SmartPlaylistPlay(String),
     NotFound,
 }
 
@@ -1222,6 +1306,23 @@ fn route_for(method: &Method, path: &str) -> Route {
                 "/duplicate" => Route::PlaylistDuplicate(name),
                 _ => Route::NotFound,
             }
+        }
+        (Method::Get, "/smart-playlists") => Route::SmartPlaylistsList,
+        (Method::Post, "/smart-playlists") => Route::SmartPlaylistCreate,
+        (Method::Post, path)
+            if path.starts_with("/smart-playlists/") && path.ends_with("/play") =>
+        {
+            let rest = &path["/smart-playlists/".len()..path.len() - "/play".len()];
+            Route::SmartPlaylistPlay(urldecode(rest))
+        }
+        (Method::Get, path) if path.starts_with("/smart-playlists/") => {
+            Route::SmartPlaylistGet(urldecode(strip_prefix("/smart-playlists/", path)))
+        }
+        (Method::Patch, path) if path.starts_with("/smart-playlists/") => {
+            Route::SmartPlaylistUpdate(urldecode(strip_prefix("/smart-playlists/", path)))
+        }
+        (Method::Delete, path) if path.starts_with("/smart-playlists/") => {
+            Route::SmartPlaylistDelete(urldecode(strip_prefix("/smart-playlists/", path)))
         }
         _ => Route::NotFound,
     }
@@ -1334,6 +1435,20 @@ fn metadata_target_from_body(
         }
     }
     Err("missing 'song_id' or 'query' in body".to_string())
+}
+
+/// Decode the `rules` field of a smart-playlist body. Accepts an object or a
+/// JSON-encoded string; absent/null means an empty rule set.
+fn smart_rules_from_value(v: Option<&serde_json::Value>) -> Result<SmartPlaylistRules, String> {
+    match v {
+        None | Some(serde_json::Value::Null) => Ok(SmartPlaylistRules::default()),
+        Some(serde_json::Value::String(s)) => {
+            serde_json::from_str::<SmartPlaylistRules>(s)
+                .map_err(|e| format!("invalid rules JSON: {e}"))
+        }
+        Some(other) => serde_json::from_value::<SmartPlaylistRules>(other.clone())
+            .map_err(|e| format!("invalid rules: {e}")),
+    }
 }
 
 fn rating_from_body(body: &str) -> Result<i64, String> {

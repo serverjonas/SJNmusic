@@ -19,8 +19,106 @@ use eframe::egui::TextureHandle;
 
 use crate::daemon::{
     Album, DaemonClient, DownloadJob, HistoryEntry, MetadataSettings, MetadataStatus, NowPlaying,
-    Playlist, QueueSnapshot, RankedCandidate, ScanStatus, ServiceTestResult, Song, Stats,
+    Playlist, QueueSnapshot, RankedCandidate, ScanStatus, ServiceTestResult, SmartPlaylist,
+    SmartPlaylistRules, Song, Stats,
 };
+
+/// Editable form state for creating/editing a smart playlist. `0` means
+/// "off" for numeric filters; strings are trimmed to `None` when empty.
+#[derive(Clone, Debug)]
+pub struct SmartForm {
+    pub name: String,
+    pub genre: String,
+    pub artist: String,
+    pub album: String,
+    pub min_rating: i64,
+    pub min_year: i64,
+    pub max_year: i64,
+    pub played_within_days: i64,
+    pub not_played_days: i64,
+    pub min_plays: i64,
+    pub max_plays: i64,
+    pub limit: i64,
+    pub sort: String,
+}
+
+impl Default for SmartForm {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            genre: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            min_rating: 0,
+            min_year: 0,
+            max_year: 0,
+            played_within_days: 0,
+            not_played_days: 0,
+            min_plays: 0,
+            max_plays: 0,
+            limit: 50,
+            sort: "name".to_string(),
+        }
+    }
+}
+
+fn non_empty_trim(s: &str) -> Option<String> {
+    let t = s.trim();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
+}
+
+fn positive(v: i64) -> Option<i64> {
+    if v > 0 {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+impl SmartForm {
+    pub fn to_rules(&self) -> SmartPlaylistRules {
+        SmartPlaylistRules {
+            genre: non_empty_trim(&self.genre),
+            artist: non_empty_trim(&self.artist),
+            album: non_empty_trim(&self.album),
+            min_rating: positive(self.min_rating),
+            min_year: positive(self.min_year),
+            max_year: positive(self.max_year),
+            played_within_days: positive(self.played_within_days),
+            not_played_days: positive(self.not_played_days),
+            min_plays: positive(self.min_plays),
+            max_plays: positive(self.max_plays),
+            limit: if self.limit > 0 { Some(self.limit as usize) } else { None },
+            sort: Some(self.sort.clone()),
+        }
+    }
+
+    pub fn from_playlist(pl: &SmartPlaylist) -> Self {
+        let r = &pl.rules;
+        Self {
+            name: pl.name.clone(),
+            genre: r.genre.clone().unwrap_or_default(),
+            artist: r.artist.clone().unwrap_or_default(),
+            album: r.album.clone().unwrap_or_default(),
+            min_rating: r.min_rating.unwrap_or(0),
+            min_year: r.min_year.unwrap_or(0),
+            max_year: r.max_year.unwrap_or(0),
+            played_within_days: r.played_within_days.unwrap_or(0),
+            not_played_days: r.not_played_days.unwrap_or(0),
+            min_plays: r.min_plays.unwrap_or(0),
+            max_plays: r.max_plays.unwrap_or(0),
+            limit: r.limit.unwrap_or(0) as i64,
+            sort: r
+                .sort
+                .clone()
+                .unwrap_or_else(|| "name".to_string()),
+        }
+    }
+}
 use crate::state::{AppState, Route, Theme, TickMessage, Toast, ToastLevel};
 use crate::thumbnails::ImageMessage;
 use crate::tray::TraySignals;
@@ -84,6 +182,14 @@ pub struct SJNMusicApp {
     pub albums_data: Vec<Album>,
     pub albums_loaded: bool,
     pub selected_album: Option<String>,
+
+    // ---- Smart playlists -----------------------------------------------
+    pub smart_playlists_data: Vec<SmartPlaylist>,
+    pub smart_playlists_loaded: bool,
+    pub smart_playlist_data: HashMap<String, SmartPlaylist>,
+    pub new_smart_form: SmartForm,
+    pub smart_edit_form: SmartForm,
+    pub smart_edit_for: Option<String>,
 
     pub playlist_data: HashMap<String, Playlist>,
     pub playlist_loading: HashMap<String, bool>,
@@ -217,6 +323,12 @@ impl SJNMusicApp {
             albums_data: Vec::new(),
             albums_loaded: false,
             selected_album: None,
+            smart_playlists_data: Vec::new(),
+            smart_playlists_loaded: false,
+            smart_playlist_data: HashMap::new(),
+            new_smart_form: SmartForm::default(),
+            smart_edit_form: SmartForm::default(),
+            smart_edit_for: None,
 
             playlist_data: HashMap::new(),
             playlist_loading: HashMap::new(),
@@ -582,6 +694,7 @@ impl SJNMusicApp {
     fn route_matches(&self, candidate: &Route) -> bool {
         match (candidate, &self.route) {
             (Route::Playlist(_), Route::Playlist(_)) => true,
+            (Route::SmartPlaylist(_), Route::SmartPlaylist(_)) => true,
             (a, b) => a == b,
         }
     }

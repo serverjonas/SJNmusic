@@ -161,6 +161,50 @@ Notes:
 | `POST` | `/playlists/{name}/reorder` | Body `{"from": N, "to": M}` |
 | `POST` | `/playlists/{name}/duplicate` | Copy to a new name. Body `{"name": "..."}` |
 
+### Smart playlists (rule-based)
+
+Smart playlists store a rule set instead of a fixed song list. The daemon
+evaluates the rules against the library and the play history on every read.
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| `GET` | `/smart-playlists` | All smart playlists with their matching songs |
+| `POST` | `/smart-playlists` | Create or replace rules. Body `{"name": "...", "rules": {...}}` |
+| `GET` | `/smart-playlists/{name}` | One smart playlist, evaluated |
+| `PATCH` | `/smart-playlists/{name}` | Rename and/or replace rules. Body `{"name": "new", "rules": {...}}` |
+| `DELETE` | `/smart-playlists/{name}` | Delete the smart playlist |
+| `POST` | `/smart-playlists/{name}/play` | Replace the queue with the matching songs |
+
+Rule fields (all optional): `genre`, `artist`, `album` (case-insensitive substring),
+`min_rating` (1–5), `min_year` / `max_year`, `played_within_days`,
+`not_played_days` (never played matches), `min_plays` / `max_plays`,
+`limit` (0/absent = all), `sort` (`name`, `rating`, `plays`, `last_played`,
+`year`, `random`). All given filters must match. Example:
+
+```json
+{
+  "name": "Favorites lately",
+  "rules": {
+    "min_rating": 4,
+    "played_within_days": 30,
+    "limit": 25,
+    "sort": "plays"
+  }
+}
+```
+
+#### Response object
+
+```json
+{
+  "id": 1,
+  "name": "Favorites lately",
+  "rules": { "min_rating": 4, "played_within_days": 30, "limit": 25, "sort": "plays" },
+  "song_count": 12,
+  "songs": [ Song, ... ]
+}
+```
+
 ### History, stats, metadata
 
 | Method | Path | Description |

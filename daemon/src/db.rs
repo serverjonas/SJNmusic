@@ -10,7 +10,8 @@ use crate::paths::{db_path, ensure_dirs};
 /// 2: song metadata/source/content columns and their indexes.
 /// 3: history listening-event columns (session, completion, skip) and index.
 /// 4: per-song rating (0/absent = unrated, 1..5 = stars).
-pub const SCHEMA_VERSION: i64 = 4;
+/// 5: rule-based smart playlists (`smart_playlists` table).
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Every metadata/source column added after the original `songs` table.
 /// Kept in one list so migration is a single idempotent loop and tests
@@ -164,6 +165,13 @@ pub fn init_schema(conn: &Connection) -> Result<(), String> {
             cache_key  TEXT PRIMARY KEY,
             payload    TEXT NOT NULL,
             fetched_at INTEGER NOT NULL
+         );
+
+        CREATE TABLE IF NOT EXISTS smart_playlists (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            name       TEXT UNIQUE NOT NULL,
+            rules      TEXT NOT NULL,
+            created_at INTEGER NOT NULL
          );",
     )
     .map_err(|e| format!("Failed to create DB schema: {e}"))
@@ -241,6 +249,16 @@ fn apply_migrations(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     }
     if from < 4 {
         add_column_if_missing(tx, "songs", "rating", "INTEGER")?;
+    }
+    if from < 5 {
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS smart_playlists (
+                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                 name       TEXT UNIQUE NOT NULL,
+                 rules      TEXT NOT NULL,
+                 created_at INTEGER NOT NULL
+             );",
+        )?;
     }
     Ok(())
 }

@@ -378,6 +378,48 @@ pub struct Playlist {
     pub songs: Vec<Song>,
 }
 
+/// Rule set of a smart (automatic) playlist. Mirrors the daemon's
+/// `SmartPlaylistRules`; `None` fields do not filter.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SmartPlaylistRules {
+    #[serde(default)]
+    pub genre: Option<String>,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub min_rating: Option<i64>,
+    #[serde(default)]
+    pub min_year: Option<i64>,
+    #[serde(default)]
+    pub max_year: Option<i64>,
+    #[serde(default)]
+    pub played_within_days: Option<i64>,
+    #[serde(default)]
+    pub not_played_days: Option<i64>,
+    #[serde(default)]
+    pub min_plays: Option<i64>,
+    #[serde(default)]
+    pub max_plays: Option<i64>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub sort: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SmartPlaylist {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub rules: SmartPlaylistRules,
+    #[serde(default)]
+    pub song_count: usize,
+    #[serde(default)]
+    pub songs: Vec<Song>,
+}
+
 /// One album from `GET /albums`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Album {
@@ -818,6 +860,67 @@ impl DaemonClient {
 
     pub fn playlists(&self) -> Result<Vec<Playlist>, DaemonError> {
         self.get("/playlists")
+    }
+
+    pub fn smart_playlists(&self) -> Result<Vec<SmartPlaylist>, DaemonError> {
+        self.get("/smart-playlists")
+    }
+
+    pub fn get_smart_playlist(&self, name: &str) -> Result<SmartPlaylist, DaemonError> {
+        self.get(&format!(
+            "/smart-playlists/{}",
+            urlencoding::encode(name)
+        ))
+    }
+
+    pub fn save_smart_playlist(
+        &self,
+        name: &str,
+        rules: &SmartPlaylistRules,
+    ) -> Result<SmartPlaylist, DaemonError> {
+        self.post_json(
+            "/smart-playlists",
+            &serde_json::json!({"name": name, "rules": rules}),
+        )
+    }
+
+    pub fn update_smart_playlist(
+        &self,
+        old_name: &str,
+        new_name: Option<&str>,
+        rules: Option<&SmartPlaylistRules>,
+    ) -> Result<SmartPlaylist, DaemonError> {
+        let mut body = serde_json::Map::new();
+        if let Some(n) = new_name {
+            body.insert("name".to_string(), serde_json::json!(n));
+        }
+        if let Some(r) = rules {
+            body.insert(
+                "rules".to_string(),
+                serde_json::to_value(r).unwrap_or(serde_json::Value::Null),
+            );
+        }
+        self.patch(
+            &format!("/smart-playlists/{}", urlencoding::encode(old_name)),
+            &serde_json::Value::Object(body),
+        )
+    }
+
+    pub fn delete_smart_playlist(&self, name: &str) -> Result<DeletedResponse, DaemonError> {
+        self.del(&format!(
+            "/smart-playlists/{}",
+            urlencoding::encode(name)
+        ))
+    }
+
+    pub fn play_smart_playlist(&self, name: &str) -> Result<SmartPlaylist, DaemonError> {
+        self.post_json(
+            &format!(
+                "/smart-playlists/{}/play",
+                urlencoding::encode(name)
+            ),
+            &serde_json::json!({}),
+        )
     }
 
     pub fn albums(&self) -> Result<Vec<Album>, DaemonError> {

@@ -184,6 +184,47 @@ def build_parser() -> argparse.ArgumentParser:
     pl_reorder.add_argument("from_pos", type=int)
     pl_reorder.add_argument("to_pos", type=int)
 
+    def add_spl_rule_args(sp):
+        sp.add_argument("--genre", default=None, help="genre must contain this text")
+        sp.add_argument("--artist", default=None, help="artist must contain this text")
+        sp.add_argument("--album", default=None, help="album must contain this text")
+        sp.add_argument("--min-rating", type=int, default=None, help="minimum stars (1-5)")
+        sp.add_argument(
+            "--favorites", action="store_true",
+            help="shorthand for --min-rating 4",
+        )
+        sp.add_argument("--min-year", type=int, default=None)
+        sp.add_argument("--max-year", type=int, default=None)
+        sp.add_argument(
+            "--played-within-days", type=int, default=None,
+            help="only songs played in the last N days",
+        )
+        sp.add_argument(
+            "--not-played-days", type=int, default=None,
+            help="only songs not played in the last N days (never played counts)",
+        )
+        sp.add_argument("--min-plays", type=int, default=None)
+        sp.add_argument("--max-plays", type=int, default=None)
+        sp.add_argument("--limit", type=int, default=None, help="maximum number of songs")
+        sp.add_argument(
+            "--sort", default=None,
+            help="name, rating, plays, last_played, year, random",
+        )
+
+    sub.add_parser("spls", help="list smart playlists (rule-based)")
+    spl_new = sub.add_parser("spl-new", help="create a smart playlist")
+    spl_new.add_argument("name")
+    add_spl_rule_args(spl_new)
+    spl_edit = sub.add_parser("spl-edit", help="replace the rules of a smart playlist")
+    spl_edit.add_argument("name")
+    add_spl_rule_args(spl_edit)
+    spl_show = sub.add_parser("spl-show", help="show a smart playlist and its matching songs")
+    spl_show.add_argument("name")
+    spl_play = sub.add_parser("spl-play", help="load a smart playlist into the queue")
+    spl_play.add_argument("name")
+    spl_rm = sub.add_parser("spl-rm", help="delete a smart playlist")
+    spl_rm.add_argument("name")
+
     init_batch = sub.add_parser("init-batch", help="batch-download several songs at once")
     init_batch.add_argument("queries", nargs="+")
 
@@ -207,6 +248,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     return p
+
+
+def rules_from_args(args) -> dict:
+    rules = {}
+    for key in (
+        "genre",
+        "artist",
+        "album",
+        "min_rating",
+        "min_year",
+        "max_year",
+        "played_within_days",
+        "not_played_days",
+        "min_plays",
+        "max_plays",
+        "limit",
+        "sort",
+    ):
+        val = getattr(args, key, None)
+        if val is not None:
+            rules[key] = val
+    if getattr(args, "favorites", False):
+        rules["min_rating"] = 4
+    return rules
 
 
 def join_query(args) -> str:
@@ -945,6 +1010,12 @@ def print_response(args, status, payload):
             print(f"[{s['id']}] {prefix}{s['name']}")
         return
     if isinstance(obj, list):
+        if obj and isinstance(obj[0], dict) and "rules" in obj[0]:
+            for pl in obj:
+                print(f"✦ {pl['name']}  ({pl.get('song_count', len(pl.get('songs', [])))} songs)")
+                for s in pl.get("songs", []):
+                    print(f"   - [{s['id']}] {s['name']}")
+            return
         if obj and isinstance(obj[0], dict) and obj[0].get("songs") is not None:
             for pl in obj:
                 print(f"{pl['name']}  ({len(pl.get('songs', []))} songs)")
@@ -953,6 +1024,15 @@ def print_response(args, status, payload):
         else:
             for s in obj:
                 print(s)
+        return
+    if isinstance(obj, dict) and "rules" in obj and "songs" in obj:
+        pl = obj
+        print(f"smart playlist: {pl['name']}  ({pl.get('song_count', len(pl.get('songs', [])))} songs)")
+        rules = {k: v for k, v in (pl.get("rules") or {}).items() if v is not None}
+        if rules:
+            print("  rules: " + "  ".join(f"{k}={v}" for k, v in rules.items()))
+        for s in pl.get("songs", []):
+            print(f"  - [{s['id']}] {s['name']}")
         return
     if isinstance(obj, dict) and "name" in obj and "songs" in obj:
         pl = obj
@@ -1192,6 +1272,31 @@ def main(argv=None):
         status, payload = request(
             args, host, port, "POST", f"{pl_route(args.name)}/reorder",
             body={"from": args.from_pos, "to": args.to_pos},
+        )
+    elif args.cmd == "spls":
+        status, payload = request(args, host, port, "GET", "/smart-playlists")
+    elif args.cmd == "spl-new":
+        status, payload = request(
+            args, host, port, "POST", "/smart-playlists",
+            body={"name": args.name, "rules": rules_from_args(args)},
+        )
+    elif args.cmd == "spl-edit":
+        status, payload = request(
+            args, host, port, "PATCH", f"/smart-playlists/{urllib.parse.quote(args.name)}",
+            body={"rules": rules_from_args(args)},
+        )
+    elif args.cmd == "spl-show":
+        status, payload = request(
+            args, host, port, "GET", f"/smart-playlists/{urllib.parse.quote(args.name)}"
+        )
+    elif args.cmd == "spl-play":
+        status, payload = request(
+            args, host, port, "POST",
+            f"/smart-playlists/{urllib.parse.quote(args.name)}/play", body={},
+        )
+    elif args.cmd == "spl-rm":
+        status, payload = request(
+            args, host, port, "DELETE", f"/smart-playlists/{urllib.parse.quote(args.name)}"
         )
     else:
         status, payload = request(args, host, port, "GET", "/help")
