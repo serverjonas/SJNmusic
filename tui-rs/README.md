@@ -33,6 +33,7 @@ Host and port saved in the Settings view live in
 | `Esc`          | Close search or clear the filter                |
 | `Space`        | Pause / resume                                  |
 | `n`            | Next song                                       |
+| `+` / `-`      | Volume up / down in 2% steps (0–200%)           |
 | `r`            | Reload the current view                         |
 | `q` / `Ctrl+C` | Quit                                            |
 | `d` (Queue)    | Remove selected entry                           |

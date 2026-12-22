@@ -277,6 +277,10 @@ impl DaemonClient {
         self.post("/skip", serde_json::json!({}))
     }
 
+    pub fn set_volume(&self, volume: f32) -> Result<serde_json::Value, DaemonError> {
+        self.post("/volume", serde_json::json!({ "vol": volume }))
+    }
+
     pub fn shuffle(&self) -> Result<serde_json::Value, DaemonError> {
         self.post("/queue/shuffle", serde_json::json!({}))
     }

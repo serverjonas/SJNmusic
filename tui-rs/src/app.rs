@@ -136,6 +136,9 @@ pub struct App {
 
     pub input: Option<Input>,
     pub status: Option<Status>,
+    /// Last volume sent, so quick repeated `+`/`-` presses stack before the
+    /// once-per-second snapshot catches up.
+    vol_sent: Option<(f32, Instant)>,
 }
 
 impl App {
@@ -173,6 +176,7 @@ impl App {
             stats_loading: false,
             input: None,
             status: None,
+            vol_sent: None,
         }
     }
 
@@ -506,6 +510,22 @@ impl App {
         self.run_action("Skipped".to_string(), |c| c.skip().map(|_| ()));
     }
 
+    fn adjust_volume(&mut self, delta: f32) {
+        let Some(np) = self.now_snapshot() else {
+            self.set_status("Volume: daemon not reachable", StatusKind::Error);
+            return;
+        };
+        let base = match self.vol_sent {
+            Some((v, at)) if at.elapsed() < Duration::from_secs(3) => v,
+            _ => np.volume,
+        };
+        let new_vol = (base + delta).clamp(0.0, 2.0);
+        self.vol_sent = Some((new_vol, Instant::now()));
+        self.run_action(format!("Volume: {:.0}%", new_vol * 100.0), move |c| {
+            c.set_volume(new_vol).map(|_| ())
+        });
+    }
+
     // ----------------------------------------------------------- keyboard
 
     /// Handle one key press. Returns `true` when the app should quit.
@@ -562,6 +582,8 @@ impl App {
             KeyCode::Enter => self.confirm(),
             KeyCode::Char(' ') => self.toggle_pause(),
             KeyCode::Char('n') => self.action_skip(),
+            KeyCode::Char('+') | KeyCode::Char('=') => self.adjust_volume(0.02),
+            KeyCode::Char('-') => self.adjust_volume(-0.02),
             KeyCode::Char('r') => self.reload_current(),
             KeyCode::Char('d') if self.view == View::Queue => self.queue_remove_sel(),
             KeyCode::Char('s') if self.view == View::Queue => {

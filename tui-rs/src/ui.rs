@@ -455,7 +455,7 @@ fn render_footer(f: &mut Frame, app: &App, area: Rect) {
         return;
     }
     let mut hints = String::from(
-        "Tab: switch  ↑↓: move  Enter: ok  /: search  Space: pause  n: next  r: reload  q: quit",
+        "Tab: switch  ↑↓: move  Enter: ok  /: search  Space: pause  n: next  +/-: vol  r: reload  q: quit",
     );
     match app.view {
         View::Queue => hints.push_str("  | d: remove  s: shuffle  c: clear"),
