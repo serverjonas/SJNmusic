@@ -52,6 +52,10 @@ pub fn initialize(cfg: &Config) {
     if let Err(e) = std::fs::create_dir_all(&songs) {
         log::warn!("Failed to create songs dir {songs:?}: {e}");
     }
+    let logs = logs_dir();
+    if let Err(e) = std::fs::create_dir_all(&logs) {
+        log::warn!("Failed to create logs dir {logs:?}: {e}");
+    }
 }
 
 /// Library root: configured value if `initialize` ran, otherwise the default.
@@ -93,6 +97,12 @@ pub fn song_path_with_ext(name: &str, ext: &str) -> String {
     p.to_string_lossy().to_string()
 }
 
+/// Daily log directory: `~/.sjn/music/logs` (always under the default base
+/// dir, independent of `library.music_dir`, so logs are easy to find).
+pub fn logs_dir() -> PathBuf {
+    default_base_dir().join("logs")
+}
+
 pub fn db_path() -> String {
     let mut p = base_dir_inner();
     p.push("songs.db");
@@ -115,4 +125,5 @@ pub fn ensure_dirs() {
     let _ = std::fs::create_dir_all(&base);
     let songs = base.join("songs");
     let _ = std::fs::create_dir_all(&songs);
+    let _ = std::fs::create_dir_all(logs_dir());
 }

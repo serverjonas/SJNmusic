@@ -3,6 +3,7 @@ mod auth;
 mod config;
 mod daemon;
 mod db;
+mod logging;
 mod metadata;
 mod mpris;
 mod paths;
@@ -16,10 +17,7 @@ mod youtube;
 fn main() {
     // Initialise logging first so subsequent startup steps are visible.
     let cfg = config::Config::load();
-    env_logger::Builder::from_default_env()
-        .filter_level(parse_level(&cfg.logging.level))
-        .format_timestamp_secs()
-        .init();
+    logging::init(parse_level(&cfg.logging.level));
 
     log::info!("Loaded configuration");
     log::debug!("Config: {:?}", cfg);

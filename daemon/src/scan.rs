@@ -238,6 +238,12 @@ fn run_scan(h: Arc<ScanHandle>, force: bool) {
                 if o.is_recognized() {
                     st.recognized += 1;
                 } else if o.status == "error" {
+                    warn!(
+                        "scan: song {} ({}) recognition error: {}",
+                        song.id,
+                        song.name,
+                        o.error.as_deref().unwrap_or("unknown error")
+                    );
                     st.errors += 1;
                 } else if o.status == "skipped" {
                     st.skipped += 1;
@@ -250,7 +256,8 @@ fn run_scan(h: Arc<ScanHandle>, force: bool) {
                 if o.file_updated {
                     st.updated_files += 1;
                 }
-                if o.file_error.is_some() {
+                if let Some(err) = o.file_error.as_deref() {
+                    warn!("scan: song {} ({}) file error: {err}", song.id, song.name);
                     st.errors += 1;
                 }
             }

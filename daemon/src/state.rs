@@ -1238,6 +1238,7 @@ impl DaemonState {
         }
 
         if !std::path::Path::new(&path).exists() {
+            error!("yt-dlp finished for {name} but file missing: {path}");
             return Err(format!("download finished but file missing: {path}"));
         }
 
