@@ -1246,7 +1246,8 @@ pub fn recognize_song(song_id: i64, force: bool) -> Result<RecognizeOutcome, Str
                     metadata_last_updated_at = :now,
                     metadata_last_checked_at = :now,
                     metadata_status = :status,
-                    metadata_error = :error",
+                    metadata_error = :error
+                 WHERE id = :id",
                 rusqlite::named_params! {
                     ":title": merged.title,
                     ":artist": merged.artist,
