@@ -1,0 +1,18 @@
+[package]
+name = "sjnmusic-tui"
+version = "0.1.0"
+edition = "2024"
+description = "Keyboard-only terminal UI for sjnmusicd. HTTP remote control; owns no audio."
+license = "MIT"
+
+[dependencies]
+# Terminal UI: ratatui re-exports crossterm, so no separate version pin.
+ratatui = "0.29"
+
+# Sync HTTP client (no async runtime needed).
+ureq = { version = "2.10", default-features = false, features = ["json"] }
+
+# Serde for daemon JSON.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+urlencoding = "2"
