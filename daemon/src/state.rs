@@ -15,11 +15,12 @@ use crate::paths::{song_path, song_path_with_ext, songs_dir};
 use crate::remote;
 use crate::smart::{self, ListeningEvent, SmartEngine};
 
-/// Audio containers accepted by local-file import. Deliberately limited to
-/// what rodio 0.19 can decode out of the box (mp3, flac, vorbis, wav) — an
-/// import that registered an unplayable container would just fail later in
-/// the audio thread, which is worse than rejecting it up front.
-const AUDIO_EXTS: [&str; 5] = ["mp3", "flac", "ogg", "oga", "wav"];
+/// Audio containers accepted by local-file import: what rodio 0.19 can decode
+/// out of the box (mp3, flac, vorbis, wav) plus Opus through the native
+/// `symphonia-opus` decoder. An import that registered an unplayable container
+/// would just fail later in the audio thread, which is worse than rejecting it
+/// up front.
+const AUDIO_EXTS: [&str; 6] = ["mp3", "flac", "ogg", "oga", "opus", "wav"];
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Song {

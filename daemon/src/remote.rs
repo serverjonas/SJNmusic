@@ -16,7 +16,7 @@ use serde::Serialize;
 
 /// Supported containers. Kept in sync with the local-import list, since both
 /// paths feed the same rodio-based player.
-pub const AUDIO_EXTS: [&str; 5] = ["mp3", "flac", "ogg", "oga", "wav"];
+pub const AUDIO_EXTS: [&str; 6] = ["mp3", "flac", "ogg", "oga", "opus", "wav"];
 /// Hard cap for a single direct download (500 MiB).
 pub const MAX_AUDIO_BYTES: u64 = 500 * 1024 * 1024;
 
@@ -65,6 +65,7 @@ pub fn extension_from_content_type(content_type: &str) -> Option<&'static str> {
         "audio/mpeg" | "audio/mp3" | "audio/x-mpeg" => Some("mp3"),
         "audio/flac" | "audio/x-flac" => Some("flac"),
         "audio/ogg" | "application/ogg" | "audio/vorbis" => Some("ogg"),
+        "audio/opus" | "audio/x-opus" => Some("opus"),
         "audio/wav" | "audio/wave" | "audio/x-wav" | "audio/vnd.wave" => Some("wav"),
         _ => None,
     }

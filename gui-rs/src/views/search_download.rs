@@ -37,7 +37,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut SJNMusicApp) {
         let field_width = (ui.available_width() - 260.0).max(120.0);
         let input = ui.add(
             egui::TextEdit::singleline(&mut app.import_path)
-                .hint_text("/path/to/song.mp3 (mp3, flac, ogg, wav)")
+                .hint_text("/path/to/song.mp3 (mp3, flac, ogg, opus, wav)")
                 .desired_width(field_width),
         );
         if ui
@@ -302,7 +302,7 @@ fn start_browse(app: &mut SJNMusicApp) {
     std::thread::spawn(move || {
         let picked = rfd::FileDialog::new()
             .set_title("Import into the sjnmusic library")
-            .add_filter("Audio", &["mp3", "flac", "ogg", "oga", "wav"])
+            .add_filter("Audio", &["mp3", "flac", "ogg", "oga", "opus", "wav"])
             .pick_files();
         if let Some(paths) = picked {
             if let Ok(mut slot) = pick_bus.lock() {

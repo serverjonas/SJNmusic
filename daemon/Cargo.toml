@@ -38,3 +38,5 @@ lofty = "0.22"
 # Content hashing for re-import duplicate detection (keeps the original
 # source association when the same file is imported twice).
 sha2 = "0.10"
+symphonia = { version = "0.6", default-features = false, features = ["ogg"] }
+symphonia-opus = "0.1"

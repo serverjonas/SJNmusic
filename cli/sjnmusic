@@ -239,7 +239,7 @@ def build_parser() -> argparse.ArgumentParser:
     imp = sub.add_parser(
         "import",
         help=(
-            "add local audio files (mp3/flac/ogg/wav) to the library; local "
+            "add local audio files (mp3/flac/ogg/opus/wav) to the library; local "
             "files are uploaded, paths that only exist on the daemon are sent as paths"
         ),
     )
@@ -431,7 +431,7 @@ def request(args, host, port, method, route, body=None, query=None, timeout=15):
     return status, payload
 
 
-AUDIO_EXTS = (".mp3", ".flac", ".ogg", ".oga", ".wav")
+AUDIO_EXTS = (".mp3", ".flac", ".ogg", ".oga", ".opus", ".wav")
 # Read size for the upload progress callback. 256 KiB keeps the counter
 # smooth without adding measurable syscall overhead.
 UPLOAD_CHUNK = 256 * 1024

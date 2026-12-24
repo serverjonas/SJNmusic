@@ -6,6 +6,7 @@ mod db;
 mod logging;
 mod metadata;
 mod mpris;
+mod opus;
 mod paths;
 mod remote;
 mod scan;

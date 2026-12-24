@@ -99,7 +99,7 @@ curl -X POST \
 Notes:
 
 * `name` must carry a supported extension: `.mp3`, `.flac`, `.ogg`, `.oga`,
-  `.wav`. The extension also decides the stored file name.
+  `.opus`, `.wav`. The extension also decides the stored file name.
 * The body is limited to 500 MiB. A larger body returns `413`.
 * The daemon parses the bytes as audio before it registers anything. A
   renamed HTML page or a cut-off transfer is rejected with `400`.

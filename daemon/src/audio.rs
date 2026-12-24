@@ -8,15 +8,13 @@
 //! The audio thread is the sole writer of `AudioStatus`; readers (daemon
 //! tick, HTTP handlers) just clone or peek.
 
-use std::fs::File;
-use std::io::BufReader;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use log::{debug, info, warn};
-use rodio::{Decoder, OutputStream, Sink, Source};
+use rodio::{OutputStream, Sink, Source};
 
 /// Shared, `Send + Sync` view of the engine's state. Updated by the audio
 /// thread on every command and on natural end-of-track detection. Readers
@@ -128,8 +126,7 @@ pub fn spawn_audio_thread() -> AudioHandle {
 /// Probe-only helper for download workers that aren't allowed to start
 /// full playback. Returns `None` if the source doesn't expose duration.
 pub fn probe_duration_secs(path: &str) -> Option<f64> {
-    let file = File::open(path).ok()?;
-    let source = Decoder::new(BufReader::new(file)).ok()?;
+    let source = crate::opus::open(path).ok()?;
     source.total_duration().map(|d| d.as_secs_f64())
 }
 
@@ -194,10 +191,7 @@ fn run_audio(rx: Receiver<AudioCmd>, status: Arc<Mutex<AudioStatus>>) {
                             .map_err(|e| format!("output: {e}"))?;
                         let sink_obj =
                             Sink::try_new(&handle).map_err(|e| format!("sink: {e}"))?;
-                        let file = File::open(&path)
-                            .map_err(|e| format!("file: {e}"))?;
-                        let source = Decoder::new(BufReader::new(file))
-                            .map_err(|e| format!("decode: {e}"))?;
+                        let source = crate::opus::open(&path)?;
                         let dur = source
                             .total_duration()
                             .map(|d| d.as_secs_f64())
